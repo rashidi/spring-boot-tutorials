@@ -73,7 +73,7 @@ jobs:
             2. Read `build-failure-tail.log` to identify the exact compilation, dependency, or test failure.
             3. Follow all repository conventions in `AGENTS.md` (if present).
             4. Fix the code, configuration, or tests to adapt to the upgraded dependency. Do NOT revert the dependency upgrade.
-            5. Run `./gradlew check` to verify the build and tests pass.
+            5. Run `./gradlew check --isolated-projects` to verify the build and tests pass.
             6. Remove `build-failure.log` and `build-failure-tail.log` before finishing, or leave them untracked.
             7. Do NOT run `git commit` or `git push`; the workflow handles that after verification.
 
