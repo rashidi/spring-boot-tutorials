@@ -1,0 +1,96 @@
+name: Gemini - Fix Dependabot PR
+
+on:
+  workflow_run:
+    workflows: ["Gradle Build"]
+    types: [completed]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  autofix-dependabot:
+    # Only run on failed PR builds authored by Dependabot
+    if: >
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out Dependabot PR branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          fetch-depth: 0
+          # Use a PAT or GitHub App token here if you want the pushed commit to re-trigger CI
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Fetch failed build logs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh run view ${{ github.event.workflow_run.id }} --log-failed > build-failure.log || true
+          tail -n 400 build-failure.log > build-failure-tail.log
+
+      - name: Run Gemini to diagnose and fix
+        uses: google-github-actions/run-gemini-cli@v0
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          gemini_model: ${{ vars.GEMINI_MODEL || 'gemini-4-neon' }}
+          settings: |
+            {
+              "tools": {
+                "core": [
+                  "read_file",
+                  "replace",
+                  "write_file",
+                  "list_directory",
+                  "glob",
+                  "grep",
+                  "run_shell_command(./gradlew)",
+                  "run_shell_command(git diff)",
+                  "run_shell_command(git show)",
+                  "run_shell_command(git status)"
+                ]
+              }
+            }
+          prompt: |
+            A Dependabot pull request failed to build on branch `${{ github.event.workflow_run.head_branch }}`.
+
+            1. Inspect `git show HEAD` to see what dependency Dependabot upgraded.
+            2. Read `build-failure-tail.log` to identify the exact compilation, dependency, or test failure.
+            3. Follow all repository conventions in `AGENTS.md` (if present).
+            4. Fix the code, configuration, or tests to adapt to the upgraded dependency. Do NOT revert the dependency upgrade.
+            5. Run `./gradlew check --isolated-projects` to verify the build and tests pass.
+            6. Remove `build-failure.log` and `build-failure-tail.log` before finishing, or leave them untracked.
+            7. Do NOT run `git commit` or `git push`; the workflow handles that after verification.
+
+      - name: Clean up log files
+        run: rm -f build-failure.log build-failure-tail.log
+
+      - name: Verify build passes
+        run: ./gradlew check --isolated-projects
+
+      - name: Commit and push fix
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "No changes made by Gemini."
+            exit 0
+          fi
+
+          git config user.name "gemini[bot]"
+          git config user.email "gemini[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "fix: resolve Dependabot build failure"
+          git push origin HEAD:${{ github.event.workflow_run.head_branch }}
