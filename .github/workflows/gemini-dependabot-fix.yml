@@ -81,7 +81,7 @@ jobs:
         run: rm -f build-failure.log build-failure-tail.log
 
       - name: Verify build passes
-        run: ./gradlew check
+        run: ./gradlew check --isolated-projects
 
       - name: Commit and push fix
         run: |
