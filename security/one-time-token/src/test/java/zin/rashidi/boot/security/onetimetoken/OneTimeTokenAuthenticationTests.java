@@ -1,6 +1,5 @@
 package zin.rashidi.boot.security.onetimetoken;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -12,6 +11,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.authentication.ott.JdbcOneTimeTokenService;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.util.LinkedMultiValueMap;
 import zin.rashidi.boot.security.onetimetoken.delivery.TokenDeliveryLog;
@@ -27,6 +27,14 @@ import static org.springframework.boot.test.context.SpringBootTest.WebEnvironmen
 @AutoConfigureRestTestClient
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(webEnvironment = RANDOM_PORT)
+@Sql(statements = {
+        "TRUNCATE TABLE one_time_tokens, token_deliveries, accounts RESTART IDENTITY;",
+        """
+        INSERT INTO accounts (username, email, display_name, role, enabled)
+        VALUES ('rashidi', 'rashidi@zin.my', 'Rashidi Zin', 'USER', TRUE),
+               ('suspended', 'suspended@zin.my', 'Suspended User', 'USER', FALSE);
+        """
+})
 @DisplayName("Given passwordless one-time token authentication backed by PostgreSQL")
 class OneTimeTokenAuthenticationTests {
 
@@ -41,18 +49,6 @@ class OneTimeTokenAuthenticationTests {
 
     @Autowired
     private JdbcOneTimeTokenService oneTimeTokenService;
-
-    @BeforeEach
-    void resetDatabase() {
-        jdbcClient.sql("TRUNCATE TABLE one_time_tokens, token_deliveries, accounts RESTART IDENTITY")
-                .update();
-        jdbcClient.sql("""
-                INSERT INTO accounts (username, email, display_name, role, enabled)
-                VALUES ('rashidi', 'rashidi@zin.my', 'Rashidi Zin', 'USER', TRUE),
-                       ('suspended', 'suspended@zin.my', 'Suspended User', 'USER', FALSE)
-                """)
-                .update();
-    }
 
     @Nested
     @DisplayName("Given an unauthenticated client")

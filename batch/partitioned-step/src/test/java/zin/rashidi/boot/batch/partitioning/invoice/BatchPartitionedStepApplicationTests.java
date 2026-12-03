@@ -1,6 +1,5 @@
 package zin.rashidi.boot.batch.partitioning.invoice;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.batch.core.BatchStatus;
@@ -10,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.jdbc.Sql;
 import zin.rashidi.boot.batch.partitioning.TestcontainersConfiguration;
 
 import java.math.BigDecimal;
@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBatchTest
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = "spring.batch.job.enabled=false")
+@Sql(statements = "DELETE FROM invoices")
 @DisplayName("Given an invoice batch job, When partitioned step processing runs, Then invoices are processed concurrently across worker partitions")
 class BatchPartitionedStepApplicationTests {
 
@@ -31,11 +32,6 @@ class BatchPartitionedStepApplicationTests {
 
     @Autowired
     private JdbcClient jdbcClient;
-
-    @BeforeEach
-    void setUp() {
-        jdbcClient.sql("DELETE FROM invoices").update();
-    }
 
     @Test
     @DisplayName("Given 20 pending invoices, When processInvoicesJob runs with gridSize 4, Then 4 worker partitions execute and process all pending invoices")

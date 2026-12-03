@@ -31,57 +31,32 @@ In the spirit of TDD, we will start by implementing an integration end-to-end te
         properties = "spring.jpa.hibernate.ddl-auto=create",
         webEnvironment = RANDOM_PORT
 )
+@Sql(statements = {
+        "DELETE FROM book",
+        "DELETE FROM book_availability",
+        "INSERT INTO book (id, title, author, isbn) VALUES (1, 'Say Nothing: A True Story of Murder and Memory in Northern Ireland', 'Patrick Radden Keefe', 9780385543378)",
+        "INSERT INTO book_availability (id, isbn, total) VALUES (1, 9780385543378, 100)"
+})
 class BookPurchaseTests {
 
     @Autowired
     private BookAvailabilityRepository availabilities;
 
     @Autowired
-    private BookRepository books;
-
-    @Autowired
     private RestTestClient client;
-
-    private Book book;
-
-    @BeforeEach
-    void setup() {
-        book = books.save(book());
-
-        availabilities.save(availability());
-    }
 
     @Test
     @DisplayName("Given total book availability is 100 When a book is purchased Then total book availability should be 99")
     void purchase() {
-        client.delete().uri("/books/{id}/purchase", book.getId())
+        client.delete().uri("/books/{id}/purchase", 1L)
                 .exchange()
                 .expectStatus().isOk();
 
-        var availability = availabilities.findByIsbn(book.getIsbn());
+        var availability = availabilities.findByIsbn(9780385543378L);
 
         assertThat(availability).get()
                 .extracting("total")
                 .isEqualTo(99);
-    }
-
-    private Book book() {
-        var book = new Book();
-
-        book.setTitle("Say Nothing: A True Story of Murder and Memory in Northern Ireland");
-        book.setAuthor("Patrick Radden Keefe");
-        book.setIsbn(9780385543378L);
-
-        return book;
-    }
-
-    private BookAvailability availability() {
-        var availability =  new BookAvailability();
-
-        availability.setIsbn(9780385543378L);
-        availability.setTotal(100);
-
-        return availability;
     }
 
 }

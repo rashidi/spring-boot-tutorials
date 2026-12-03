@@ -23,11 +23,6 @@ public class User {
     protected User() {
     }
 
-    public User(String name, Status status) {
-        this.name = name;
-        this.status = status;
-    }
-
     public UUID id() {
         return id;
     }

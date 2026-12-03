@@ -17,11 +17,6 @@ class Country {
     protected Country() {
     }
 
-    public Country(String isoCode, String name) {
-        this.isoCode = isoCode;
-        this.name = name;
-    }
-
     public String isoCode() {
         return isoCode;
     }

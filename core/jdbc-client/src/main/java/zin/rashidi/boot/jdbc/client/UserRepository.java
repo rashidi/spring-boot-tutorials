@@ -27,13 +27,4 @@ public class UserRepository {
                 .query(User.class)
                 .optional();
     }
-
-    public void save(User user) {
-        jdbcClient.sql("INSERT INTO users (id, name, username, email) VALUES (:id, :name, :username, :email)")
-                .param("id", user.id())
-                .param("name", user.name())
-                .param("username", user.username())
-                .param("email", user.email())
-                .update();
-    }
 }
