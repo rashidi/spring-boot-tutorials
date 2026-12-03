@@ -8,6 +8,7 @@ Rashidi Zin <rashidi@zin.my>
 :source-main: {url-quickref}/src/main/java/zin/rashidi/boot/security/onetimetoken
 :source-test: {url-quickref}/src/test/java/zin/rashidi/boot/security/onetimetoken
 :page-published: 2026-11-22
+:page-updated: 2026-12-04
 
 Passwordless authentication eliminates static password management and credential reuse risks by issuing short-lived, single-use tokens delivered out of band (such as email magic links). Spring Security provides first-class support for this workflow via `oneTimeTokenLogin()` and persistent token storage with `JdbcOneTimeTokenService`.
 

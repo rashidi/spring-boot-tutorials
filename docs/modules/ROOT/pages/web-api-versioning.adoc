@@ -8,6 +8,7 @@ Rashidi Zin <rashidi@zin.my>
 :source-main: {url-quickref}/src/main/java/zin/rashidi/boot/web/apiversioning
 :source-test: {url-quickref}/src/test/java/zin/rashidi/boot/web/apiversioning
 :page-published: 2026-11-28
+:page-updated: 2026-12-04
 
 Evolving HTTP APIs without breaking existing consumers is a recurring challenge in long-lived backend services. Spring Framework 7 and Spring Boot 4 introduce first-class API versioning directly in Spring MVC through declarative `@RequestMapping(version = ...)` attributes, semantic baseline matching (`2.0+`), RFC 8594 deprecation headers via `StandardApiVersionDeprecationHandler`, and client-side version insertion with `ApiVersionInserter`.
 

@@ -5,6 +5,7 @@ Rashidi Zin <rashidi@zin.my>
 :source-main: {url-repo}/src/main/java/zin/rashidi/boot/jdbc/client
 :source-test: {url-repo}/src/test/java/zin/rashidi/boot/jdbc/client
 :page-published: 2026-10-17
+:page-updated: 2026-12-04
 
 Starting from Spring Boot 3.2, `JdbcClient` is available as a modern and fluent API for database operations,
 providing an alternative to the traditional `JdbcTemplate`. It offers a more readable and concise way to interact
@@ -23,7 +24,7 @@ public record User(Long id, String name, String username, String email) {
 }
 ----
 
-Next, let's create our repository. We will use `JdbcClient` to implement `findAll`, `findById`, and `save` operations.
+Next, let's create our repository. We will use `JdbcClient` to implement `findAll` and `findById` operations.
 
 [source,java]
 ----
@@ -48,15 +49,6 @@ public class UserRepository {
                 .query(User.class)
                 .optional();
     }
-
-    public void save(User user) {
-        jdbcClient.sql("INSERT INTO users (id, name, username, email) VALUES (:id, :name, :username, :email)")
-                .param("id", user.id())
-                .param("name", user.name())
-                .param("username", user.username())
-                .param("email", user.email())
-                .update();
-    }
 }
 ----
 
@@ -71,6 +63,10 @@ Now we will test our repository against a real PostgreSQL database, ensuring all
 @DataJdbcTest
 @Testcontainers
 @Import(UserRepository.class)
+@Sql(statements = {
+        "INSERT INTO users (id, name, username, email) VALUES (1, 'Rashidi Zin', 'rashidi.zin', 'rashidi@zin.my')",
+        "INSERT INTO users (id, name, username, email) VALUES (2, 'Zaid Zin', 'zaid.zin', 'zaid@zin.my')"
+})
 class UserRepositoryTests {
 
     @Container
@@ -84,11 +80,6 @@ class UserRepositoryTests {
             new User(1L, "Rashidi Zin", "rashidi.zin", "rashidi@zin.my"),
             new User(2L, "Zaid Zin", "zaid.zin", "zaid@zin.my")
     );
-
-    @BeforeEach
-    void setUp() {
-        USERS.forEach(repository::save);
-    }
 
     @Test
     void findAll_ShouldReturnAllUsers() {
