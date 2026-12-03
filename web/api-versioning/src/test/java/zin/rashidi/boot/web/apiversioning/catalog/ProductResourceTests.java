@@ -10,7 +10,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.web.client.ApiVersionInserter;
 import zin.rashidi.boot.web.apiversioning.TestcontainersConfiguration;
@@ -24,6 +24,22 @@ import static org.springframework.boot.test.context.SpringBootTest.WebEnvironmen
 @AutoConfigureRestTestClient
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(webEnvironment = RANDOM_PORT)
+@Sql(statements = {
+        "TRUNCATE TABLE catalog_audit_entries, inventory_items, products RESTART IDENTITY;",
+        """
+        INSERT INTO products (sku, name, category, price, currency)
+        VALUES ('KB-001', 'Mechanical Keyboard', 'Peripherals', 149.99, 'USD'),
+               ('MS-002', 'Ergonomic Mouse', 'Peripherals', 79.50, 'USD'),
+               ('MN-003', '4K Studio Monitor', 'Displays', 599.00, 'USD'),
+               ('HD-004', 'USB-C Dock', 'Accessories', 129.00, 'USD');
+        """,
+        """
+        INSERT INTO inventory_items (sku, quantity, reorder_threshold)
+        VALUES ('KB-001', 25, 5),
+               ('MS-002', 3, 5),
+               ('MN-003', 0, 2);
+        """
+})
 @DisplayName("Given a versioned product catalog API backed by PostgreSQL")
 class ProductResourceTests {
 
@@ -31,9 +47,6 @@ class ProductResourceTests {
 
     @Autowired
     private RestTestClient restClient;
-
-    @Autowired
-    private JdbcClient jdbcClient;
 
     @Autowired
     private CatalogAuditLog auditLog;
@@ -45,26 +58,6 @@ class ProductResourceTests {
         versionedClient = restClient.mutate()
                 .apiVersionInserter(ApiVersionInserter.useHeader(API_VERSION_HEADER))
                 .build();
-
-        jdbcClient.sql("TRUNCATE TABLE catalog_audit_entries, inventory_items, products RESTART IDENTITY")
-                .update();
-
-        jdbcClient.sql("""
-                INSERT INTO products (sku, name, category, price, currency)
-                VALUES ('KB-001', 'Mechanical Keyboard', 'Peripherals', 149.99, 'USD'),
-                       ('MS-002', 'Ergonomic Mouse', 'Peripherals', 79.50, 'USD'),
-                       ('MN-003', '4K Studio Monitor', 'Displays', 599.00, 'USD'),
-                       ('HD-004', 'USB-C Dock', 'Accessories', 129.00, 'USD')
-                """)
-                .update();
-
-        jdbcClient.sql("""
-                INSERT INTO inventory_items (sku, quantity, reorder_threshold)
-                VALUES ('KB-001', 25, 5),
-                       ('MS-002', 3, 5),
-                       ('MN-003', 0, 2)
-                """)
-                .update();
     }
 
     @Nested
@@ -178,11 +171,9 @@ class ProductResourceTests {
         }
 
         @Test
+        @Sql(statements = "TRUNCATE TABLE catalog_audit_entries, inventory_items, products RESTART IDENTITY")
         @DisplayName("When GET /api/products is requested on an empty catalog, Then an empty array is returned")
         void returnsEmptyListWhenCatalogIsEmpty() {
-            jdbcClient.sql("TRUNCATE TABLE catalog_audit_entries, inventory_items, products RESTART IDENTITY")
-                    .update();
-
             versionedClient.get()
                     .uri("/api/products")
                     .apiVersion("2.0")

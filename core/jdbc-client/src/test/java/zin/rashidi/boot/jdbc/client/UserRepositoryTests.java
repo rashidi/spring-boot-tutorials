@@ -1,11 +1,12 @@
 package zin.rashidi.boot.jdbc.client;
 
-import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jdbc.test.autoconfigure.DataJdbcTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.jdbc.Sql;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -14,11 +15,15 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import org.junit.jupiter.api.DisplayName;
 
 @DataJdbcTest
 @Testcontainers
 @Import(UserRepository.class)
+@Sql(statements = {
+        "INSERT INTO users (id, name, username, email) VALUES (1, 'Rashidi Zin', 'rashidi.zin', 'rashidi@zin.my')",
+        "INSERT INTO users (id, name, username, email) VALUES (2, 'Zaid Zin', 'zaid.zin', 'zaid@zin.my')"
+})
+@DisplayName("Given users exist in the database")
 class UserRepositoryTests {
 
     @Container
@@ -32,11 +37,6 @@ class UserRepositoryTests {
             new User(1L, "Rashidi Zin", "rashidi.zin", "rashidi@zin.my"),
             new User(2L, "Zaid Zin", "zaid.zin", "zaid@zin.my")
     );
-
-    @BeforeEach
-    void setUp() {
-        USERS.forEach(repository::save);
-    }
 
     @Test
     @DisplayName("Given users exist in the database When I find all Then it should return all users")

@@ -30,25 +30,21 @@ When `findAll` is triggered for `User` then only `ACTIVE` users will be returned
         properties = "spring.jpa.hibernate.ddl-auto=create-drop",
         includeFilters = @Filter(type = ANNOTATION, classes = EnableJpaRepositories.class)
 )
+@Sql(statements = {
+        "INSERT INTO user (id, name, status) VALUES (UUID_TO_BIN('00000000-0000-0000-0000-000000000001'), 'Rashidi Zin', 0)",
+        "INSERT INTO user (id, name, status) VALUES (UUID_TO_BIN('00000000-0000-0000-0000-000000000002'), 'John Doe', 1)"
+})
 class UserRepositoryTests {
 
     @Container
     @ServiceConnection
-    private static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:lts");
+    private static final MySQLContainer mysql = new MySQLContainer("mysql:lts");
 
     @Autowired
     private UserRepository users;
 
-    @BeforeEach
-    void setup() {
-        users.saveAll(List.of(
-                new User("Rashidi Zin", ACTIVE),
-                new User("John Doe", INACTIVE)
-        ));
-    }
-
     @Test
-    @DisplayName("Given there are two users with status ACTIVE and INACTIVE, when findAll is invoked, then only ACTIVE users are returned")
+    @DisplayName("Given there are two users with status ACTIVE and INACTIVE When findAll is invoked Then only ACTIVE users are returned")
     void findAll() {
         assertThat(users.findAll())
                 .extracting("status")
@@ -67,25 +63,21 @@ However, when `findAll` is triggered for `Country` then all countries will be re
         properties = "spring.jpa.hibernate.ddl-auto=create-drop",
         includeFilters = @Filter(type = ANNOTATION, classes = EnableJpaRepositories.class)
 )
+@Sql(statements = {
+        "INSERT INTO country (iso_code, name) VALUES ('DE', 'Germany')",
+        "INSERT INTO country (iso_code, name) VALUES ('MY', 'Malaysia')"
+})
 class CountryRepositoryTests {
 
     @Container
     @ServiceConnection
-    private static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:lts");
+    private static final MySQLContainer mysql = new MySQLContainer("mysql:lts");
 
     @Autowired
     private CountryRepository countries;
 
-    @BeforeEach
-    void setup() {
-        countries.saveAll(List.of(
-                new Country("DE", "Germany"),
-                new Country("MY", "Malaysia")
-        ));
-    }
-
     @Test
-    @DisplayName("Given there are two countries, when findAll is invoked, then both countries are returned")
+    @DisplayName("Given there are two countries When findAll is invoked Then both countries are returned")
     void findAll() {
         assertThat(countries.findAll())
                 .hasSize(2)
