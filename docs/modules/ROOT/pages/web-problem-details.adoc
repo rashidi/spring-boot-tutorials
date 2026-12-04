@@ -3,7 +3,7 @@ Rashidi Zin <rashidi@zin.my>
 1.0, September 12, 2026
 :url-quickref: https://github.com/rashidi/spring-boot-tutorials/tree/master/web/problem-details
 :page-published: 2026-09-13
-:page-updated: 2026-11-24
+:page-updated: 2026-12-04
 
 Spring Boot supports link:https://datatracker.ietf.org/doc/html/rfc9457[RFC 9457], Problem Details for HTTP APIs, which supersedes RFC 7807. This specification defines a standard way to return error details from HTTP APIs.
 

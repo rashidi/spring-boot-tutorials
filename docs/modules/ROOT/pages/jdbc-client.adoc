@@ -1,9 +1,9 @@
 = Spring JDBC: JdbcClient
 Rashidi Zin <rashidi@zin.my>
 1.0, October 17, 2026: Initial version
-:url-repo: https://github.com/rashidi/spring-boot-tutorials/tree/master/core/jdbc-client
-:source-main: {url-repo}/src/main/java/zin/rashidi/boot/jdbc/client
-:source-test: {url-repo}/src/test/java/zin/rashidi/boot/jdbc/client
+:url-quickref: https://github.com/rashidi/spring-boot-tutorials/tree/master/core/jdbc-client
+:source-main: {url-quickref}/src/main/java/zin/rashidi/boot/jdbc/client
+:source-test: {url-quickref}/src/test/java/zin/rashidi/boot/jdbc/client
 :page-published: 2026-10-17
 :page-updated: 2026-12-04
 
@@ -104,4 +104,4 @@ class UserRepositoryTests {
 
 Using `@DataJdbcTest`, Spring auto-configures a testing environment dedicated to JDBC-based applications. Combined with `@ServiceConnection` from Spring Boot, connecting to Testcontainers becomes trivial, requiring no explicit jdbc property configurations.
 
-The full implementation of this tutorial can be found on link:{url-repo}[GitHub].
+The full implementation of this tutorial can be found on link:{url-quickref}[GitHub].
