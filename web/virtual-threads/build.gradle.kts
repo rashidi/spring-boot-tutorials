@@ -15,3 +15,7 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-postgresql")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
+
+tutorialConventions {
+    allowedPublicInternals.add("zin.rashidi.boot.web.virtualthreads.user.UserRepository")
+}

@@ -15,3 +15,10 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     testImplementation("org.testcontainers:testcontainers-mysql")
 }
+
+tutorialConventions {
+    allowedPublicInternals.addAll(
+        "zin.rashidi.boot.data.de.book.Book",
+        "zin.rashidi.boot.data.de.book.BookRepository"
+    )
+}

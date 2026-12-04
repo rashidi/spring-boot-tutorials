@@ -80,6 +80,32 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./gradlew check --isolated-projects
+      - name: Verify strict conventions and 100% coverage on new modules
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+
+          mapfile -t NEW_MODULES < <(
+            git diff --name-only --diff-filter=A "origin/${BASE_REF}...HEAD" -- '*/*/build.gradle.kts' ':!build-logic/**' \
+              | xargs -r -n1 dirname \
+              | sort -u
+          )
+
+          if [[ ${#NEW_MODULES[@]} -eq 0 ]]; then
+            echo "No newly added tutorial modules detected; skipping strict new-module verification."
+            exit 0
+          fi
+
+          TASKS=()
+          for MODULE_DIR in "${NEW_MODULES[@]}"; do
+            GRADLE_PATH=":${MODULE_DIR//\//:}"
+            echo "Enforcing strict conventions and 100% instruction/branch coverage for ${GRADLE_PATH}"
+            TASKS+=("${GRADLE_PATH}:verifyTutorialConventions" "${GRADLE_PATH}:jacocoTestCoverageVerification")
+          done
+
+          ./gradlew "${TASKS[@]}" -PstrictConventions=true --isolated-projects --console=plain
       - name: Publish JaCoCo Report to PR
         id: jacoco
         uses: madrapps/jacoco-report@v1.8.0

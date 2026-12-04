@@ -53,3 +53,14 @@ jooq {
         }
     }
 }
+
+tutorialConventions {
+    coverageExclusions.addAll(
+        "zin/rashidi/boot/jooq/DefaultCatalog.class",
+        "zin/rashidi/boot/jooq/DefaultSchema.class",
+        "zin/rashidi/boot/jooq/Indexes.class",
+        "zin/rashidi/boot/jooq/Keys.class",
+        "zin/rashidi/boot/jooq/Tables.class",
+        "zin/rashidi/boot/jooq/tables/**"
+    )
+}

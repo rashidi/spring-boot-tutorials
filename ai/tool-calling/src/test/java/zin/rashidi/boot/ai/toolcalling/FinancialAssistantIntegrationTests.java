@@ -30,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @Testcontainers
 @SpringBootTest
+@DisplayName("Given a financial assistant configured with currency conversion tools")
 class FinancialAssistantIntegrationTests {
 
     @Container

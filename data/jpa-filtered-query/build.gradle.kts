@@ -13,3 +13,7 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     testImplementation("org.testcontainers:testcontainers-mysql")
 }
+
+tutorialConventions {
+    allowedPublicInternals.add("zin.rashidi.boot.data.jpa.user.User")
+}
