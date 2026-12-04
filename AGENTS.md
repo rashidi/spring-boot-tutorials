@@ -7,7 +7,8 @@ You are an autonomous Principal Java & Spring Framework Engineer maintaining `ra
 - **Build Tool:** Gradle with Kotlin DSL (`build.gradle.kts` and `settings.gradle.kts`). Never use Maven (`pom.xml`) or Groovy Gradle files.
 - **Base Package Naming:** `zin.rashidi.boot.<category>.<topic>`
 - **Tutorial Layout:** Use `<category>/<topic>/` (categories: `ai`, `batch`, `core`, `data`, `messaging`, `modulith`, `security`, `test`, `web`). Apply `id("zin.rashidi.tutorial-conventions")` in each tutorial's `build.gradle.kts`; shared build configuration lives in the included `build-logic/` build. Do not add tutorial-local settings or Gradle wrappers.
-- **Gradle Tasks:** Run the root wrapper, for example `./gradlew :data:jpa-audit:test` or `./gradlew :modulith:core:check`. Run `./gradlew check` for all tutorials and aggregate 80% instruction coverage verification.
+- **Gradle Tasks:** Run the root wrapper, for example `./gradlew :data:jpa-audit:test` or `./gradlew :modulith:core:check`. Run `./gradlew check --isolated-projects` for all tutorials, automated convention checks, and aggregate 80% instruction coverage verification.
+- **Automated Convention Guardrails:** `zin.rashidi.tutorial-conventions` registers `verifyTutorialConventions` (wired into `check`) and configures `jacocoTestCoverageVerification` (100% per-class instruction and branch coverage, excluding `@SpringBootApplication` and Spring AOT classes). For newly created tutorials, run `./gradlew :<category>:<topic>:check -PstrictConventions=true -PstrictCoverage=true --isolated-projects` to enforce class-level `@DisplayName` and 100% instruction/branch coverage locally before opening a pull request.
 
 ## Code Architecture: Modular Monolith (Modulith)
 - **Domain/Feature Slicing Over Technical Layers:**

@@ -72,5 +72,6 @@ Reload the Gradle project in your IDE after updating the sparse-checkout selecti
 == Build Conventions
 
 * **Shared Logic**: The `build-logic` included build provides `zin.rashidi.tutorial-conventions`, pre-configuring Java 25, Spring Boot, dependency management, JUnit Platform, and JaCoCo.
+* **Automated Verification**: Every module's `check` task runs `verifyTutorialConventions` (enforcing `AGENTS.md` layout, Modulith encapsulation, `Resource` naming, Gherkin `@DisplayName`, and `README.adoc` `:url-quickref:` rules) and provides `jacocoTestCoverageVerification` for per-class 100% instruction and branch coverage (`-PstrictCoverage=true`, `-PstrictConventions=true`).
 * **Minimal Module Builds**: Each tutorial applies `zin.rashidi.tutorial-conventions` and declares only its own dependencies and custom configuration.
 * **Auto-Discovery**: Root `settings.gradle.kts` automatically discovers `<category>/<tutorial>/build.gradle.kts`; new tutorials need no local Gradle wrapper or settings file.

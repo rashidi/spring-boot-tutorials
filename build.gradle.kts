@@ -79,6 +79,7 @@ tasks.register<JacocoCoverageVerification>("testCodeCoverageVerification") {
 }
 
 tasks.check {
+    dependsOn(gradle.includedBuild("build-logic").task(":check"))
     dependsOn(tasks.named<JacocoReport>("testCodeCoverageReport"))
     dependsOn(tasks.named<JacocoCoverageVerification>("testCodeCoverageVerification"))
 }
