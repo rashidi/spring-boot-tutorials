@@ -1,62 +1,56 @@
 = Spring Cloud: JdbcEnvironmentRepository
 :source-highlighter: highlight.js
 Rashidi Zin <rashidi@zin.my>
-2.0, September 25, 2023
+3.0, December 4, 2026
 :toc:
 :nofooter:
 :icons: font
 :url-quickref: https://github.com/rashidi/spring-boot-tutorials/tree/master/core/cloud-jdbc-env-repo
 
-Sample of https://cloud.spring.io/spring-cloud-config/single/spring-cloud-config.html#_spring_cloud_config_server[Spring Cloud Config Server] embedded application that uses database as backend for configuration properties.
-
+Sample of https://docs.spring.io/spring-cloud-config/reference/server.html[Spring Cloud Config Server] using a relational database (`JdbcEnvironmentRepository`) as its backend and a Config Client loading properties via Spring Boot's Config Data API (`spring.config.import`)—without legacy `bootstrap.yml` or `spring-cloud-starter-bootstrap`.
 
 == Background
 
-https://cloud.spring.io/spring-cloud-config/single/spring-cloud-config.html#_spring_cloud_config_server[Spring Cloud Config Server] provides several options to store configuration for an application. In general it is handled
-by https://cloud.spring.io/spring-cloud-config/single/spring-cloud-config.html#_environment_repository[Environment Repository].
+https://docs.spring.io/spring-cloud-config/reference/server.html[Spring Cloud Config Server] supports multiple `EnvironmentRepository` backends, including Git, file system, Vault, Redis, and relational databases. This tutorial demonstrates https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/jdbc-backend.html[JdbcEnvironmentRepository] backed by MySQL.
 
-Available options are git, file system, vault, svn, and database. This application demonstrates usage of https://cloud.spring.io/spring-cloud-config/single/spring-cloud-config.html#_jdbc_backend[JdbcEnvironmentRepository]
-which allows an application to store its configuration in database.
+Modern Spring Cloud replaces the legacy bootstrap context (`bootstrap.yml` and `spring-cloud-starter-bootstrap`) with Spring Boot's Config Data API:
 
-== Configuration
+* A **standalone Config Server** configures its `JdbcEnvironmentRepository` directly in `application.yml`, without `bootstrap.yml` or custom `META-INF/spring.factories` bootstrap configuration.
+* A **Config Client** imports its configuration in `application.yml` using `spring.config.import: configserver:...` and reloads updated values through `/actuator/refresh`.
 
-In order to enable this feature we include `spring-boot-starter-data-jdbc` as one of the dependencies for the application and
-include `jdbc` as one of its active profiles.
+== Modular Layout
 
-=== Include JDBC as dependency
+The module separates the Config Server entry point from the greeting client domain slice:
 
-This can be seen in link:{url-quickref}/build.gradle.kts[build.gradle.kts].
+* `zin.rashidi.boot.cloud.jdbcenvrepo`: link:{url-quickref}/src/main/java/zin/rashidi/boot/cloud/jdbcenvrepo/CloudJdbcEnvRepoApplication.java[CloudJdbcEnvRepoApplication] starts the standalone Config Server (`@EnableConfigServer`).
+* `zin.rashidi.boot.cloud.jdbcenvrepo.greet`: package-private domain slice containing link:{url-quickref}/src/main/java/zin/rashidi/boot/cloud/jdbcenvrepo/greet/GreetConfiguration.java[GreetConfiguration], link:{url-quickref}/src/main/java/zin/rashidi/boot/cloud/jdbcenvrepo/greet/GreetProperties.java[GreetProperties], and link:{url-quickref}/src/main/java/zin/rashidi/boot/cloud/jdbcenvrepo/greet/GreetResource.java[GreetResource] used by the Config Client.
+
+== Dependencies
+
+Include `spring-cloud-config-server`, `spring-boot-starter-data-jdbc`, and `spring-boot-starter-actuator` in link:{url-quickref}/build.gradle.kts[build.gradle.kts] (`spring-cloud-starter-bootstrap` is not needed):
 
 [source,kotlin]
 ----
-implementation("org.springframework.boot:spring-boot-starter-data-jdbc")
+implementation("org.springframework.boot:spring-boot-restclient")
 implementation("org.springframework.boot:spring-boot-starter-actuator")
+implementation("org.springframework.boot:spring-boot-starter-data-jdbc")
+implementation("org.springframework.cloud:spring-cloud-config-server")
+runtimeOnly("com.mysql:mysql-connector-j")
 ----
 
-=== Include `jdbc` as active profile
+== Creating Table and Populating Data
 
-This can be seen in link:{url-quickref}/src/main/resources/bootstrap.yml[bootstrap.yml].
+By default, https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/jdbc-backend.html[JdbcEnvironmentRepository] queries a table named `PROPERTIES` with the following columns:
 
-[source,yaml]
-----
-spring:
-  profiles:
-    active: jdbc
-----
+* `KEY`
+* `VALUE`
+* `APPLICATION`
+* `PROFILE`
+* `LABEL`
 
-== Creating table and populating data
+=== Create Table Schema
 
-By default the https://cloud.spring.io/spring-cloud-config/single/spring-cloud-config.html#_jdbc_backend[JdbcEnvironmentRepository] will look into a table called `PROPERTIES` which contains the following columns:
-
-* KEY
-* VALUE
-* APPLICATION
-* PROFILE
-* LABEL
-
-=== Create table schema
-
-Schema to create the table can found in link:{url-quickref}/src/test/resources/init-script.sql[init-script.sql]:
+The table definition is in link:{url-quickref}/src/test/resources/init-script.sql[init-script.sql]:
 
 [source,sql]
 ----
@@ -71,12 +65,11 @@ CREATE TABLE `PROPERTIES`
 );
 ----
 
-In the script above KEY, APPLICATION, and LABEL are marked as a composite key in order to avoid duplicated entries.
+`KEY`, `APPLICATION`, and `LABEL` form a composite primary key to prevent duplicate entries.
 
-=== Populate table
+=== Populate Table
 
-For this demonstration will we have a configuration called `app.greet.name` and this will be populated upon start-up.
-Its script can be found in link:{url-quickref}/src/test/resources/init-script.sql[init-script.sql].
+For this tutorial, we seed a property named `app.greet.name` in link:{url-quickref}/src/test/resources/init-script.sql[init-script.sql]:
 
 [source,sql]
 ----
@@ -84,63 +77,26 @@ INSERT INTO PROPERTIES (`APPLICATION`, `PROFILE`, `LABEL`, `KEY`, `VALUE`)
 VALUES ('demo', 'default', 'main', 'app.greet.name', 'Demo');
 ----
 
-The script above explains that the configuration `app.greet.name` belongs to:
+This row defines `app.greet.name=Demo` for:
 
-* an application called _demo_
-* with profile called _default_
-* and labelled _main_
+* application `demo`
+* profile `default`
+* label `main`
 
-== Configure Application Properties
+== Configure the Standalone Config Server
 
-In order for https://cloud.spring.io/spring-cloud-config/single/spring-cloud-config.html#_jdbc_backend[JdbcEnvironmentRepository] to retrieve properties for this application it will need to be informed on
-its name, profile, and label. This configurations can be found in link:{url-quickref}/src/main/resources/bootstrap.yml[bootstrap.yml]
+Activate the `jdbc` profile and configure the MySQL-compatible queries directly in link:{url-quickref}/src/main/resources/application.yml[application.yml]:
 
 [source,yaml]
 ----
 spring:
   application:
-    name: demo
-----
-
-We are not configuring `spring.cloud.profile` because its default value is `default`.
-
-== Create Bootstrap Application Context
-
-Finally, we will need to inform Spring Cloud on what are the classes needed in order to build the
-bootstrap application context. This can found in link:{url-quickref}/src/main/resources/META-INF/spring.factories[spring.factories]:
-
-[source,text]
-----
-org.springframework.cloud.bootstrap.BootstrapConfiguration=\
-  org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,\
-  org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration
-----
-
-These two classes will help us to build https://docs.spring.io/spring/docs/current/javadoc-api/org/springframework/jdbc/core/JdbcTemplate.html[JdbcTemplate] which is needed to construct https://github.com/spring-cloud/spring-cloud-config/blob/master/spring-cloud-config-server/src/main/java/org/springframework/cloud/config/server/environment/JdbcEnvironmentRepository.java[JdbcEnvironmentRepository].
-
-== Verify Configuration Properties
-
-In order to ensure that the application will use configurations from database we will create same configuration in link:{url-quickref}/src/main/resources/application.yml[application.yml]:
-
-[source,yaml]
-----
-app:
-  greet:
-    name: Default
-----
-
-== Configure Environment Properties Retrieval SQL
-
-By default, https://github.com/spring-cloud/spring-cloud-config/blob/main/spring-cloud-config-server/src/main/java/org/springframework/cloud/config/server/environment/JdbcEnvironmentProperties.java#L30[there are two SQL statements that are used to retrieve properties from database].
-However, these queries need to be modified to follow MySQL requirement and implemented in link:{url-quickref}/src/main/resources/bootstrap.yml[bootstrap.yml]:
-
-[source,yaml]
-----
-spring:
+    name: config-server
+  profiles:
+    active: jdbc
   cloud:
     config:
       server:
-        bootstrap: true
         accept-empty: false
         jdbc:
           default-label: main
@@ -148,9 +104,53 @@ spring:
           sql-without-profile: SELECT `KEY`, `VALUE` from PROPERTIES where APPLICATION=? and PROFILE='default' and LABEL=?
 ----
 
-The JDBC repository uses `main` when no label is supplied. With `accept-empty: false`, the Config Server responds with HTTP 404 when no properties are found. `@EnableConfigServer` enables the Config Server HTTP endpoints; for example, `GET /demo/default` reads the default label.
+By default, https://github.com/spring-cloud/spring-cloud-config/blob/main/spring-cloud-config-server/src/main/java/org/springframework/cloud/config/server/environment/JdbcEnvironmentProperties.java[JdbcEnvironmentProperties] uses unquoted `KEY` and `VALUE` column names, so backticks are required for MySQL.
 
-We will have link:{url-quickref}/src/main/java/zin/rashidi/boot/cloud/jdbcenvrepo/greet/GreetResource.java[GreetResource] which will retrieve the value of `app.greet.name` from link:{url-quickref}/src/main/java/zin/rashidi/boot/cloud/jdbcenvrepo/greet/GreetProperties.java[GreetProperties].
+* `default-label: main` tells the JDBC repository to query the `main` label when no label is supplied in a request.
+* `accept-empty: false` causes the Config Server to respond with HTTP `404 Not Found` when no properties exist for a requested application.
+
+link:{url-quickref}/src/main/java/zin/rashidi/boot/cloud/jdbcenvrepo/CloudJdbcEnvRepoApplication.java[CloudJdbcEnvRepoApplication] enables the Config Server HTTP endpoints without scanning the client's `greet` package:
+
+[source,java]
+----
+@SpringBootConfiguration
+@EnableAutoConfiguration
+@EnableConfigServer
+public class CloudJdbcEnvRepoApplication {
+
+    public static void main(String[] args) {
+        SpringApplication.run(CloudJdbcEnvRepoApplication.class, args);
+    }
+
+}
+----
+
+With `@EnableConfigServer`, `GET /demo/default` returns the properties stored for application `demo` under the `main` label, and `GET /unknown/default` returns HTTP `404`.
+
+== Consume Configuration via `spring.config.import`
+
+Instead of `bootstrap.yml`, a Spring Cloud Config Client declares `spring.config.import` in its configuration file. In this module, link:{url-quickref}/src/test/resources/greet-client.yml[greet-client.yml] configures the `demo` client:
+
+[source,yaml]
+----
+spring:
+  application:
+    name: demo
+  config:
+    import: configserver:http://localhost:${config.server.port}
+app:
+  greet:
+    name: Default
+management:
+  endpoints:
+    web:
+      exposure:
+        include: refresh
+----
+
+The local fallback value `app.greet.name: Default` is overridden by the `Demo` value fetched from the JDBC-backed Config Server.
+
+link:{url-quickref}/src/main/java/zin/rashidi/boot/cloud/jdbcenvrepo/greet/GreetResource.java[GreetResource] reads `app.greet.name` through link:{url-quickref}/src/main/java/zin/rashidi/boot/cloud/jdbcenvrepo/greet/GreetProperties.java[GreetProperties]:
 
 [source,java]
 ----
@@ -172,9 +172,11 @@ class GreetResource {
 }
 ----
 
-== Refresh configuration
+NOTE: In a standalone Config Client application that depends on `spring-cloud-starter-config`, `spring.cloud.config.enabled` defaults to `true`. Because this tutorial's integration test runs both the Config Server and Config Client on the same classpath (`spring-cloud-config-server` disables the client by default so a server does not call itself), the test explicitly passes `--spring.cloud.config.enabled=true` and excludes `DataSourceAutoConfiguration` when starting the client context.
 
-Actuator exposes only the `refresh` endpoint over HTTP:
+== Refresh Configuration
+
+The client exposes only the `refresh` actuator endpoint:
 
 [source,yaml]
 ----
@@ -185,13 +187,11 @@ management:
         include: refresh
 ----
 
-After updating the `app.greet.name` row for `demo`, `default`, and `main` in `PROPERTIES`, send `POST /actuator/refresh`. Spring Cloud reloads the JDBC property source and rebinds the mutable `GreetProperties`; the refresh-scoped resource is recreated. A subsequent `GET /greet?greeting=Hello` returns the updated name without restarting the application. Protect the refresh and Config Server endpoints appropriately when deploying the application.
+After updating the `app.greet.name` row for `demo`, `default`, and `main` in `PROPERTIES`, send `POST /actuator/refresh` to the Config Client. Spring Cloud re-runs the Config Data import against the Config Server over HTTP, rebinds `GreetProperties`, and recreates the `@RefreshScope` `GreetResource`. A subsequent `GET /greet?greeting=Hello` returns the updated name without restarting the application. Protect the refresh and Config Server endpoints appropriately in production.
 
-The bootstrap datasource settings must also be available when refresh creates a new bootstrap context. Supply them through a configuration file or environment variables; the test retains its inline datasource setting using `spring.cloud.refresh.additional-property-sources-to-retain`.
+== Run the Tests
 
-== Run the tests
-
-The link:{url-quickref}/src/test/java/zin/rashidi/boot/cloud/jdbcenvrepo/CloudJdbcEnvRepoApplicationTests.java[integration tests] use Testcontainers and require Docker. They verify the database value takes precedence over `Default`, refresh after an update, and Config Server responses for existing and missing properties.
+The link:{url-quickref}/src/test/java/zin/rashidi/boot/cloud/jdbcenvrepo/CloudJdbcEnvRepoApplicationTests.java[integration tests] use Testcontainers (`@Testcontainers` and `@ServiceConnection`) with MySQL and require Docker. They verify Config Server responses for existing and missing applications as well as a Config Client importing and dynamically refreshing database-backed properties via `spring.config.import`.
 
 [source,shell]
 ----

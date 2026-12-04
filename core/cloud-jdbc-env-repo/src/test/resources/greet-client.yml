@@ -1,0 +1,13 @@
+spring:
+  application:
+    name: demo
+  config:
+    import: configserver:http://localhost:${config.server.port}
+app:
+  greet:
+    name: Default
+management:
+  endpoints:
+    web:
+      exposure:
+        include: refresh

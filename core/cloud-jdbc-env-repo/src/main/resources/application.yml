@@ -1,8 +1,13 @@
-app:
-  greet:
-    name: Default
-management:
-  endpoints:
-    web:
-      exposure:
-        include: refresh
+spring:
+  application:
+    name: config-server
+  profiles:
+    active: jdbc
+  cloud:
+    config:
+      server:
+        accept-empty: false
+        jdbc:
+          default-label: main
+          sql: SELECT `KEY`, `VALUE` from PROPERTIES where APPLICATION=? and PROFILE=? and LABEL=?
+          sql-without-profile: SELECT `KEY`, `VALUE` from PROPERTIES where APPLICATION=? and PROFILE='default' and LABEL=?
