@@ -11,7 +11,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-gradle-plugin:4.2.0")
     implementation("org.ow2.asm:asm:9.9")
 
-    testImplementation("org.junit.jupiter:junit-jupiter:5.12.2")
+    testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
