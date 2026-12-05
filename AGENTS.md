@@ -50,7 +50,7 @@ You are an autonomous Principal Java & Spring Framework Engineer maintaining `ra
 
 ## Documentation (`README.adoc`)
 - Every tutorial module must include a comprehensive `README.adoc` written in AsciiDoc explaining the problem statement, the modular monolith package layout, key code snippets, and how to run the tests.
-- The root `settings.gradle.kts` automatically discovers `*/*/build.gradle.kts`. Add a link to `<category>/<topic>` in the root `README.adoc` and set the module's `:url-quickref:` to its nested GitHub directory.
+- The root `settings.gradle.kts` automatically discovers `*/*/build.gradle.kts`. Update the category's focus areas in the root `README.adoc` if the tutorial introduces a new topic, and set the module's `:url-quickref:` to its nested GitHub directory.
 
 ## Pull Requests & Commit Messages
 - Open pull requests against `master`, which is protected. Ensure relevant Gradle checks pass before marking a pull request ready, and use a clear title and summary that explain the motivation and key changes.
