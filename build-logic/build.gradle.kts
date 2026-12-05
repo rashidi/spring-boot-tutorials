@@ -8,10 +8,10 @@ repositories {
 }
 
 dependencies {
-    implementation("org.springframework.boot:spring-boot-gradle-plugin:4.2.0")
-    implementation("org.ow2.asm:asm:9.9")
+    implementation(libs.spring.boot.gradle.plugin)
+    implementation(libs.asm)
 
-    testImplementation("org.junit.jupiter:junit-jupiter:5.12.2")
+    testImplementation(libs.junit.jupiter)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

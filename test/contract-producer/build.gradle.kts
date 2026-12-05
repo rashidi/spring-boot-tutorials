@@ -2,22 +2,20 @@ import org.springframework.boot.gradle.plugin.SpringBootPlugin
 
 plugins {
     id("zin.rashidi.tutorial-conventions")
-    id("sh.stubborn.contract") version "0.2.4"
+    alias(libs.plugins.stubborn.contract)
 }
 
 version = "0.0.1-SNAPSHOT"
-
-val stubbornContractVersion = "0.2.4"
 
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
 
-    testImplementation(platform("sh.stubborn:stubborn-contract-dependencies:$stubbornContractVersion"))
+    testImplementation(platform(libs.stubborn.contract.dependencies))
     testImplementation("sh.stubborn:stubborn-contract-starter-verifier")
 
     add("contractTestImplementation", platform(SpringBootPlugin.BOM_COORDINATES))
-    add("contractTestImplementation", platform("sh.stubborn:stubborn-contract-dependencies:$stubbornContractVersion"))
+    add("contractTestImplementation", platform(libs.stubborn.contract.dependencies))
 }
 
 contracts {
