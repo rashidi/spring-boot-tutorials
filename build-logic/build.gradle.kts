@@ -11,7 +11,9 @@ dependencies {
     implementation(libs.spring.boot.gradle.plugin)
     implementation(libs.asm)
 
-    testImplementation(libs.junit.jupiter)
+    testImplementation(platform(libs.spring.boot.dependencies))
+    testRuntimeOnly(platform(libs.spring.boot.dependencies))
+    testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
