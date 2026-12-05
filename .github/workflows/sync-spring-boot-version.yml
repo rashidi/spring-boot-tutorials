@@ -1,40 +1,36 @@
 name: Sync Spring Boot Version
 
 on:
-  pull_request:
+  push:
     branches:
       - master
-    types: [opened, synchronize]
     paths:
-      - 'build-logic/build.gradle.kts'
       - 'gradle/libs.versions.toml'
+      - 'build-logic/build.gradle.kts'
 
 permissions: {}
 
 jobs:
   sync-docs:
-    if: >-
-      github.actor == 'dependabot[bot]' &&
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
 
     steps:
-      - name: Checkout Dependabot PR
+      - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ secrets.COPILOT_PAT }}
+          token: ${{ secrets.COPILOT_PAT || secrets.GITHUB_TOKEN }}
 
       - name: Detect Spring Boot version update
         id: detect
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
         run: |
-          if git diff "origin/${BASE_REF}...HEAD" -- build-logic/build.gradle.kts gradle/libs.versions.toml \
+          if git diff "${BEFORE_SHA}..${AFTER_SHA}" -- gradle/libs.versions.toml build-logic/build.gradle.kts \
             | grep -Eq '^\+.*(spring-boot-gradle-plugin|(spring-boot|springBoot)[[:space:]]*=)'; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
@@ -60,4 +56,4 @@ jobs:
         run: |
           copilot --agent update-spring-boot-version \
             --allow-all-tools \
-            -p "Run the update-spring-boot-version task for this Dependabot PR."
+            -p "Run the update-spring-boot-version task for the Spring Boot update on master."
