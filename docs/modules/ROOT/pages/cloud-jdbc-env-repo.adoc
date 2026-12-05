@@ -7,7 +7,7 @@ Rashidi Zin <rashidi@zin.my>
 :icons: font
 :url-quickref: https://github.com/rashidi/spring-boot-tutorials/tree/master/core/cloud-jdbc-env-repo
 :page-published: 2023-09-15
-:page-updated: 2026-12-04
+:page-updated: 2026-12-05
 
 Sample of https://docs.spring.io/spring-cloud-config/reference/server.html[Spring Cloud Config Server] using a relational database (`JdbcEnvironmentRepository`) as its backend and a Config Client loading properties via Spring Boot's Config Data API (`spring.config.import`)—without legacy `bootstrap.yml` or `spring-cloud-starter-bootstrap`.
 
