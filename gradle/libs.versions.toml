@@ -1,5 +1,5 @@
 [versions]
-asm = "9.9"
+asm = "9.11.1"
 graphql-java-extended-scalars = "24.1"
 nu-studer-jooq = "10.2.1"
 rest-assured = "7.0.0"
