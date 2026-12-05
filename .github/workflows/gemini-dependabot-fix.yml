@@ -11,11 +11,12 @@ permissions:
 
 jobs:
   autofix-dependabot:
-    # Only run on failed PR builds authored by Dependabot
+    # Only run on failed PR builds authored by Dependabot from this repository
     if: >
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'failure' &&
-      github.event.workflow_run.actor.login == 'dependabot[bot]'
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
 
     steps:
@@ -34,17 +35,18 @@ jobs:
           java-version: '25'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Fetch failed build logs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
-          gh run view ${{ github.event.workflow_run.id }} --log-failed > build-failure.log || true
+          gh run view "${WORKFLOW_RUN_ID}" --log-failed > build-failure.log || true
           tail -n 400 build-failure.log > build-failure-tail.log
 
       - name: Run Gemini to diagnose and fix
-        uses: google-github-actions/run-gemini-cli@v0
+        uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489 # v0.1.22
         with:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           gemini_model: ${{ vars.GEMINI_MODEL || 'gemini-4-neon' }}
@@ -72,7 +74,7 @@ jobs:
             2. Read `build-failure-tail.log` to identify the exact compilation, dependency, or test failure.
             3. Follow all repository conventions in `AGENTS.md` (if present).
             4. Fix the code, configuration, or tests to adapt to the upgraded dependency. Do NOT revert the dependency upgrade.
-            5. Run `./gradlew check --isolated-projects` to verify the build and tests pass.
+            5. Run `./gradlew check` to verify the build and tests pass.
             6. Remove `build-failure.log` and `build-failure-tail.log` before finishing, or leave them untracked.
             7. Do NOT run `git commit` or `git push`; the workflow handles that after verification.
 
@@ -80,9 +82,11 @@ jobs:
         run: rm -f build-failure.log build-failure-tail.log
 
       - name: Verify build passes
-        run: ./gradlew check --isolated-projects
+        run: ./gradlew check
 
       - name: Commit and push fix
+        env:
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           if [ -z "$(git status --porcelain)" ]; then
             echo "No changes made by Gemini."
@@ -93,4 +97,4 @@ jobs:
           git config user.email "gemini[bot]@users.noreply.github.com"
           git add -A
           git commit -m "fix: resolve Dependabot build failure"
-          git push origin HEAD:${{ github.event.workflow_run.head_branch }}
+          git push origin "HEAD:${HEAD_BRANCH}"

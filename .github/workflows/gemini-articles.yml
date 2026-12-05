@@ -32,9 +32,12 @@ jobs:
     steps:
       - name: Check Bi-Weekly Cadence
         id: cadence
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_RUN: ${{ inputs.force_run }}
         run: |
           WEEK_NUM=$(date +%V)
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.force_run }}" == "true" ]]; then
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${FORCE_RUN}" == "true" ]]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
             echo "Manual dispatch triggered — bypassing bi-weekly check."
           elif (( 10#$WEEK_NUM % 2 == 0 )); then
@@ -68,7 +71,7 @@ jobs:
 
       - name: Generate Spring Boot Tutorial with Gemini CLI
         if: steps.cadence.outputs.should_run == 'true'
-        uses: google-github-actions/run-gemini-cli@v0
+        uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489 # v0.1.22
         env:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
           GEMINI_API_KEY: '${{ secrets.GEMINI_API_KEY }}'
@@ -136,10 +139,10 @@ jobs:
                - **Strict Test Coverage (100% New Code / -0% Overall Drop):**
                  - You MUST NOT drop the repository's overall test coverage (`-0%` tolerance).
                  - All newly added production code in `<category>/<topic>` MUST achieve **100% instruction and branch coverage** (excluding `@SpringBootApplication` main classes).
-                 - Run `./gradlew :<category>:<topic>:check :<category>:<topic>:jacocoTestCoverageVerification -PstrictConventions=true --isolated-projects --console=plain` using `run_shell_command`.
+                 - Run `./gradlew :<category>:<topic>:check :<category>:<topic>:jacocoTestCoverageVerification -PstrictConventions=true --console=plain` using `run_shell_command`.
                  - Fix any reported convention violations (`verifyTutorialConventions`) or missed instructions/branches (`jacocoTestCoverageVerification`) until both pass with zero violations.
                - The root `settings.gradle.kts` automatically discovers `*/*/build.gradle.kts`; do not add module-local settings or Gradle wrappers.
-               - Execute `./gradlew :<category>:<topic>:check -PstrictConventions=true -PstrictCoverage=true --isolated-projects` and then `./gradlew check --isolated-projects` using `run_shell_command` to verify compilation, conventions, integration tests, and aggregate 80% instruction coverage. Fix any build or test failures before proceeding.
+               - Execute `./gradlew :<category>:<topic>:check -PstrictConventions=true -PstrictCoverage=true` and then `./gradlew check` using `run_shell_command` to verify compilation, conventions, integration tests, and aggregate 80% instruction coverage. Fix any build or test failures before proceeding.
 
             4. **Write Documentation:**
                - Create the module's `README.adoc` detailing the background, modular monolith structure, implementation steps, configuration, and test execution.
@@ -165,5 +168,5 @@ jobs:
           for MODULE_DIR in $NEW_MODULES; do
             GRADLE_PATH=":${MODULE_DIR//\//:}"
             echo "Verifying tutorial conventions and 100% instruction/branch coverage for ${GRADLE_PATH}..."
-            ./gradlew "${GRADLE_PATH}:verifyTutorialConventions" "${GRADLE_PATH}:jacocoTestCoverageVerification" -PstrictConventions=true --isolated-projects --console=plain
+            ./gradlew "${GRADLE_PATH}:verifyTutorialConventions" "${GRADLE_PATH}:jacocoTestCoverageVerification" -PstrictConventions=true --console=plain
           done
