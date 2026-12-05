@@ -44,7 +44,7 @@ Tutorials are organized as `<category>/<tutorial>` Gradle submodules (e.g., `dat
 | Slice testing, RestAssured BDD, `TestExecutionListener`, Spring Cloud Contract / Stubborn Contract
 
 | link:web/[`web`]
-| link:web/api-versioning/[API Versioning], `RestClient` and retries, Problem Details (RFC 9457), Virtual Threads, Thymeleaf XSS prevention
+| API Versioning, `RestClient` and retries, Problem Details (RFC 9457), Virtual Threads, Thymeleaf XSS prevention
 |===
 
 == Running a Tutorial
@@ -54,6 +54,20 @@ Run tasks against any single module from the repository root:
 [source,bash]
 ----
 ./gradlew :data:jpa-audit:test
+----
+
+Run the full build, `build-logic` tests, convention checks, and aggregate coverage verification (80% instruction minimum):
+
+[source,bash]
+----
+./gradlew check
+----
+
+To enforce class-level `@DisplayName` and 100% per-class instruction and branch coverage on a tutorial locally:
+
+[source,bash]
+----
+./gradlew :<category>:<tutorial>:check -PstrictConventions=true -PstrictCoverage=true
 ----
 
 == Local Development with Sparse Checkout
@@ -72,6 +86,7 @@ Reload the Gradle project in your IDE after updating the sparse-checkout selecti
 == Build Conventions
 
 * **Shared Logic**: The `build-logic` included build provides `zin.rashidi.tutorial-conventions`, pre-configuring Java 25, Spring Boot, dependency management, JUnit Platform, and JaCoCo.
+* **Centralized Version Catalog**: Shared non-Spring-Boot BOMs, plugins, and `build-logic` dependency versions are declared in `gradle/libs.versions.toml` and shared across `build-logic` and tutorial modules, while Spring Boot's BOM manages Spring Boot-aligned dependencies.
 * **Automated Verification**: Every module's `check` task runs `verifyTutorialConventions` (enforcing `AGENTS.md` layout, Modulith encapsulation, `Resource` naming, Gherkin `@DisplayName`, and `README.adoc` `:url-quickref:` rules) and provides `jacocoTestCoverageVerification` for per-class 100% instruction and branch coverage (`-PstrictCoverage=true`, `-PstrictConventions=true`).
 * **Minimal Module Builds**: Each tutorial applies `zin.rashidi.tutorial-conventions` and declares only its own dependencies and custom configuration.
 * **Auto-Discovery**: Root `settings.gradle.kts` automatically discovers `<category>/<tutorial>/build.gradle.kts`; new tutorials need no local Gradle wrapper or settings file.
