@@ -13,7 +13,7 @@ dependencies {
     jooqGenerator(platform(SpringBootPlugin.BOM_COORDINATES))
 
     implementation("org.springframework.boot:spring-boot-starter-jooq")
-    jooqGenerator(libs.jooq.meta.extensions)
+    jooqGenerator("org.jooq:jooq-meta-extensions")
     jooqGenerator("com.mysql:mysql-connector-j")
     runtimeOnly("com.mysql:mysql-connector-j")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
@@ -24,7 +24,7 @@ dependencies {
 }
 
 jooq {
-    version.set(libs.versions.jooq)
+    version.set("")
     edition.set(JooqEdition.OSS)
 
     configurations {
