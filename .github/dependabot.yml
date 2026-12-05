@@ -6,9 +6,20 @@ updates:
       - "/*/*"
     target-branch: "master"
     schedule:
-      interval: "daily"
-    open-pull-requests-limit: 10
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Asia/Kuala_Lumpur"
+    cooldown:
+      default-days: 7
+      exclude:
+        - "org.springframework.boot*"
+        - "gradle-wrapper"
+    open-pull-requests-limit: 5
     groups:
+      stubborn-contract:
+        patterns:
+          - "sh.stubborn*"
       shared-dependencies:
         group-by: "dependency-name"
 
@@ -17,11 +28,35 @@ updates:
     target-branch: "master"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
+      day: "monday"
+      time: "06:00"
+      timezone: "Asia/Kuala_Lumpur"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     target-branch: "antora"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
+      day: "monday"
+      time: "06:00"
+      timezone: "Asia/Kuala_Lumpur"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
