@@ -4,10 +4,8 @@ plugins {
 
 version = "0.0.1-SNAPSHOT"
 
-val springAiVersion = "2.1.0"
-
 dependencies {
-    implementation(platform("org.springframework.ai:spring-ai-bom:${springAiVersion}"))
+    implementation(platform(libs.spring.ai.bom))
 
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.ai:spring-ai-starter-vector-store-redis")

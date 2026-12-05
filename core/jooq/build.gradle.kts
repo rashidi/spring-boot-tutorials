@@ -4,18 +4,16 @@ import org.springframework.boot.gradle.plugin.SpringBootPlugin
 
 plugins {
     id("zin.rashidi.tutorial-conventions")
-    id("nu.studer.jooq") version "10.2.1"
+    alias(libs.plugins.jooq)
 }
 
 version = "0.0.1-SNAPSHOT"
-
-val jooqVersion = "3.21.10"
 
 dependencies {
     jooqGenerator(platform(SpringBootPlugin.BOM_COORDINATES))
 
     implementation("org.springframework.boot:spring-boot-starter-jooq")
-    jooqGenerator("org.jooq:jooq-meta-extensions:$jooqVersion")
+    jooqGenerator(libs.jooq.meta.extensions)
     jooqGenerator("com.mysql:mysql-connector-j")
     runtimeOnly("com.mysql:mysql-connector-j")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
@@ -26,7 +24,7 @@ dependencies {
 }
 
 jooq {
-    version.set(jooqVersion)
+    version.set(libs.versions.jooq)
     edition.set(JooqEdition.OSS)
 
     configurations {

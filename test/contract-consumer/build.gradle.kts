@@ -6,11 +6,9 @@ plugins {
 
 version = "0.0.1-SNAPSHOT"
 
-val stubbornContractVersion = "0.2.4"
-
 dependencies {
-    testImplementation(platform("sh.stubborn:stubborn-contract-dependencies:$stubbornContractVersion"))
-    testRuntimeOnly(platform("sh.stubborn:stubborn-contract-dependencies:$stubbornContractVersion"))
+    testImplementation(platform(libs.stubborn.contract.dependencies))
+    testRuntimeOnly(platform(libs.stubborn.contract.dependencies))
 
     implementation("org.springframework.boot:spring-boot-starter-restclient")
     testImplementation("org.springframework.boot:spring-boot-starter-restclient-test")

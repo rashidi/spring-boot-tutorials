@@ -39,6 +39,7 @@ out/
 ### Ignore Gradle files in submodules ###
 **/gradlew*
 **/gradle/
+!/gradle/
 ### Antora ###
 build/site/
 

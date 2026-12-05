@@ -1,0 +1,28 @@
+[versions]
+asm = "9.9"
+graphql-java-extended-scalars = "24.1"
+jooq = "3.21.10"
+junit-jupiter = "5.12.2"
+nu-studer-jooq = "10.2.1"
+rest-assured = "7.0.0"
+spring-ai = "2.1.0"
+spring-boot = "4.2.0"
+spring-cloud = "2026.0.0"
+spring-modulith = "2.2.0"
+stubborn-contract = "0.2.4"
+
+[libraries]
+asm = { module = "org.ow2.asm:asm", version.ref = "asm" }
+graphql-java-extended-scalars = { module = "com.graphql-java:graphql-java-extended-scalars", version.ref = "graphql-java-extended-scalars" }
+jooq-meta-extensions = { module = "org.jooq:jooq-meta-extensions", version.ref = "jooq" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit-jupiter" }
+rest-assured-bom = { module = "io.rest-assured:rest-assured-bom", version.ref = "rest-assured" }
+spring-ai-bom = { module = "org.springframework.ai:spring-ai-bom", version.ref = "spring-ai" }
+spring-boot-gradle-plugin = { module = "org.springframework.boot:spring-boot-gradle-plugin", version.ref = "spring-boot" }
+spring-cloud-dependencies = { module = "org.springframework.cloud:spring-cloud-dependencies", version.ref = "spring-cloud" }
+spring-modulith-bom = { module = "org.springframework.modulith:spring-modulith-bom", version.ref = "spring-modulith" }
+stubborn-contract-dependencies = { module = "sh.stubborn:stubborn-contract-dependencies", version.ref = "stubborn-contract" }
+
+[plugins]
+jooq = { id = "nu.studer.jooq", version.ref = "nu-studer-jooq" }
+stubborn-contract = { id = "sh.stubborn.contract", version.ref = "stubborn-contract" }

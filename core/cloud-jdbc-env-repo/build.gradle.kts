@@ -4,8 +4,6 @@ plugins {
 
 version = "0.0.1-SNAPSHOT"
 
-val springCloudVersion = "2026.0.0"
-
 configurations {
     compileOnly {
         extendsFrom(configurations.annotationProcessor.get())
@@ -13,7 +11,7 @@ configurations {
 }
 
 dependencies {
-    implementation(platform("org.springframework.cloud:spring-cloud-dependencies:${springCloudVersion}"))
+    implementation(platform(libs.spring.cloud.dependencies))
 
     implementation("org.springframework.boot:spring-boot-restclient")
     implementation("org.springframework.boot:spring-boot-starter-actuator")

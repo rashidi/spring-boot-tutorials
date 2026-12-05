@@ -5,6 +5,7 @@ on:
     branches: [ "master" ]
     paths:
       - 'gradle/wrapper/**'
+      - 'gradle/libs.versions.toml'
       - '**/*.gradle.kts'
       - 'build-logic/**'
       - '**/*.java'
@@ -15,6 +16,7 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - 'gradle/wrapper/**'
+      - 'gradle/libs.versions.toml'
       - '**/*.gradle.kts'
       - 'build-logic/**'
       - '**/*.java'
@@ -34,7 +36,7 @@ jobs:
       build-changes: ${{ steps.filter.outputs.build }}
       source-changes: ${{ steps.filter.outputs.java }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -43,6 +45,7 @@ jobs:
           filters: |
             build:
               - 'gradle/wrapper/**'
+              - 'gradle/libs.versions.toml'
               - '**/*.gradle.kts'
               - 'build-logic/**'
               - '**/gradle-build.yml'
@@ -50,7 +53,7 @@ jobs:
             java:
               - '**/*.java'
               - '**/application.yml'
-    
+
   gradle-build:
     name: Build project with Gradle
     needs: check-changes
@@ -62,11 +65,11 @@ jobs:
     outputs:
       build-artifacts: ${{ steps.upload-build-artifacts.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0      
+          fetch-depth: 0
       - name: Set up JDK
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '25'
           distribution: 'temurin'
@@ -121,24 +124,24 @@ jobs:
           pass-emoji: '✨'
           fail-emoji: '🤦🏽'
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload-build-artifacts
         with:
           name: build-artifacts
           path: '**/build/'
 
-  dependecy-submission:
+  dependency-submission:
     name: Dependency Submission
     needs: check-changes
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    if: ${{ needs.check-changes.outputs.build-changes == 'true' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.check-changes.outputs.build-changes == 'true' }}
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Java
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin'
           java-version: 25
@@ -148,3 +151,16 @@ jobs:
           build-scan-publish: true
           build-scan-terms-of-use-url: "https://gradle.com/terms-of-service"
           build-scan-terms-of-use-agree: "yes"
+
+  dependency-review:
+    name: Dependency Review
+    needs: check-changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    if: ${{ github.event_name == 'pull_request' && needs.check-changes.outputs.build-changes == 'true' }}
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run dependency review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1

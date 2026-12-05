@@ -5,7 +5,7 @@ plugins {
 version = "0.0.1-SNAPSHOT"
 
 dependencies {
-    implementation("com.graphql-java:graphql-java-extended-scalars:24.1")
+    implementation(libs.graphql.java.extended.scalars)
     implementation("org.springframework.boot:spring-boot-starter-graphql")
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
