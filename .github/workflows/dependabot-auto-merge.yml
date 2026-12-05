@@ -30,15 +30,13 @@ jobs:
         if: >-
           steps.metadata.outputs.maintainer-changes != 'true' &&
           !contains(steps.metadata.outputs.dependency-names, 'org.springframework.boot') &&
-          (
-            (steps.metadata.outputs.package-ecosystem == 'github-actions' &&
-              (steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-               steps.metadata.outputs.update-type == 'version-update:semver-minor')) ||
-            (steps.metadata.outputs.package-ecosystem == 'gradle' &&
-              steps.metadata.outputs.update-type == 'version-update:semver-patch') ||
-            (steps.metadata.outputs.dependency-names == 'gradle-wrapper' &&
-              steps.metadata.outputs.update-type == 'version-update:semver-minor')
-          )
+          ((steps.metadata.outputs.package-ecosystem == 'github-actions' &&
+          (steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-minor')) ||
+          (steps.metadata.outputs.package-ecosystem == 'gradle' &&
+          steps.metadata.outputs.update-type == 'version-update:semver-patch') ||
+          (steps.metadata.outputs.dependency-names == 'gradle-wrapper' &&
+          steps.metadata.outputs.update-type == 'version-update:semver-minor'))
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
