@@ -6,10 +6,13 @@ on:
       - master
     types: [opened, synchronize]
 
+permissions: {}
+
 jobs:
   sync-docs:
     if: >-
       github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       (contains(github.event.pull_request.title, 'org.springframework.boot') ||
        contains(github.event.pull_request.title, 'spring-boot'))
     runs-on: ubuntu-latest
@@ -18,17 +21,16 @@ jobs:
       pull-requests: write
 
     steps:
-      - name: Checkout Dependabot PR branch
+      - name: Checkout Dependabot PR
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.head_ref }}
           fetch-depth: 0
           token: ${{ secrets.COPILOT_PAT }}
 
       - name: Configure Git identity
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@://github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Install GitHub Copilot CLI
         run: npm install -g @github/copilot
