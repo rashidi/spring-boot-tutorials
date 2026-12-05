@@ -79,7 +79,7 @@ jobs:
       - name: Run CI build
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./gradlew check --isolated-projects
+        run: ./gradlew check
       - name: Verify strict conventions and 100% coverage on new modules
         if: github.event_name == 'pull_request'
         env:
@@ -105,7 +105,7 @@ jobs:
             TASKS+=("${GRADLE_PATH}:verifyTutorialConventions" "${GRADLE_PATH}:jacocoTestCoverageVerification")
           done
 
-          ./gradlew "${TASKS[@]}" -PstrictConventions=true --isolated-projects --console=plain
+          ./gradlew "${TASKS[@]}" -PstrictConventions=true --console=plain
       - name: Publish JaCoCo Report to PR
         id: jacoco
         uses: madrapps/jacoco-report@v1.8.0
