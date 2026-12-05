@@ -5,6 +5,9 @@ on:
     branches:
       - master
     types: [opened, synchronize]
+    paths:
+      - 'build-logic/build.gradle.kts'
+      - 'gradle/libs.versions.toml'
 
 permissions: {}
 
@@ -12,9 +15,8 @@ jobs:
   sync-docs:
     if: >-
       github.actor == 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      (contains(github.event.pull_request.title, 'org.springframework.boot') ||
-       contains(github.event.pull_request.title, 'spring-boot'))
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -27,15 +29,31 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.COPILOT_PAT }}
 
+      - name: Detect Spring Boot version update
+        id: detect
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if git diff "origin/${BASE_REF}...HEAD" -- build-logic/build.gradle.kts gradle/libs.versions.toml \
+            | grep -Eq '^\+.*(spring-boot-gradle-plugin|(spring-boot|springBoot)[[:space:]]*=)'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No Spring Boot version update detected in diff; skipping Antora sync."
+          fi
+
       - name: Configure Git identity
+        if: steps.detect.outputs.changed == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Install GitHub Copilot CLI
+        if: steps.detect.outputs.changed == 'true'
         run: npm install -g @github/copilot
 
       - name: Run update-spring-boot-version agent
+        if: steps.detect.outputs.changed == 'true'
         env:
           COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_PAT }}
           GH_TOKEN: ${{ secrets.COPILOT_PAT }}
