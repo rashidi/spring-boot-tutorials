@@ -1,0 +1,45 @@
+name: Dependabot Auto-Merge
+
+on:
+  pull_request_target:
+    branches:
+      - master
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    if: >-
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Enable auto-merge for low-risk updates
+        if: >-
+          steps.metadata.outputs.maintainer-changes != 'true' &&
+          !contains(steps.metadata.outputs.dependency-names, 'org.springframework.boot') &&
+          (
+            (steps.metadata.outputs.package-ecosystem == 'github-actions' &&
+              (steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+               steps.metadata.outputs.update-type == 'version-update:semver-minor')) ||
+            (steps.metadata.outputs.package-ecosystem == 'gradle' &&
+              steps.metadata.outputs.update-type == 'version-update:semver-patch') ||
+            (steps.metadata.outputs.dependency-names == 'gradle-wrapper' &&
+              steps.metadata.outputs.update-type == 'version-update:semver-minor')
+          )
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh pr merge --auto --squash "${PR_URL}"
