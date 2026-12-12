@@ -86,7 +86,12 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: 'gradle'
+
+      - name: Setup Gradle
+        if: steps.cadence.outputs.should_run == 'true'
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
       - name: Configure Git Identity
         if: steps.cadence.outputs.should_run == 'true'
@@ -183,7 +188,7 @@ jobs:
           set -euo pipefail
 
           # Find newly added tutorial modules compared to master
-          NEW_MODULES=$(git diff --name-only --diff-filter=A origin/master...HEAD -- '*/*/build.gradle.kts' | xargs -r -n1 dirname)
+          NEW_MODULES=$(git diff --name-only --diff-filter=A origin/master...HEAD -- '*/*/build.gradle.kts' ':!build-logic/**' | xargs -r -n1 dirname | sort -u)
 
           if [[ -z "$NEW_MODULES" ]]; then
             echo "::error::No new tutorial module (*/*/build.gradle.kts) found on branch $(git rev-parse --abbrev-ref HEAD)."
@@ -193,5 +198,8 @@ jobs:
           for MODULE_DIR in $NEW_MODULES; do
             GRADLE_PATH=":${MODULE_DIR//\//:}"
             echo "Verifying tutorial conventions and 100% instruction/branch coverage for ${GRADLE_PATH}..."
-            ./gradlew "${GRADLE_PATH}:verifyTutorialConventions" "${GRADLE_PATH}:jacocoTestCoverageVerification" -PstrictConventions=true --console=plain
+            if ! ./gradlew "${GRADLE_PATH}:verifyTutorialConventions" "${GRADLE_PATH}:jacocoTestCoverageVerification" -PstrictConventions=true --offline --console=plain; then
+              echo "Offline verification failed; retrying online..."
+              ./gradlew "${GRADLE_PATH}:verifyTutorialConventions" "${GRADLE_PATH}:jacocoTestCoverageVerification" -PstrictConventions=true --console=plain
+            fi
           done
