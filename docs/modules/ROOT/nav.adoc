@@ -48,6 +48,7 @@
 ** xref:modulith-events.adoc[Spring Modulith: Event Publication Registry with PostgreSQL]
 ** xref:modulith-event-externalization.adoc[Spring Modulith: Externalizing Domain Events to Apache Kafka]
 * Spring Security
+** xref:security-method-authorization.adoc[Spring Security: Fine-Grained Method Authorization with `@AuthorizeReturnObject`]
 ** xref:security-one-time-token.adoc[Spring Security: Passwordless One-Time Token Login with PostgreSQL]
 * Spring Test
 ** xref:test-rest-assured.adoc[Spring Test: Implement BDD with RestAssured]
