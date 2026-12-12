@@ -1,0 +1,252 @@
+= Spring Security: Fine-Grained Method Authorization with `@AuthorizeReturnObject`
+Rashidi Zin <rashidi@zin.my>
+1.0, December 12, 2026: Initial version
+:toc:
+:icons: font
+:source-highlighter: highlight.js
+:url-quickref: https://github.com/rashidi/spring-boot-tutorials/tree/master/security/method-authorization
+:source-main: {url-quickref}/src/main/java/zin/rashidi/boot/security/methodauthorization
+:source-test: {url-quickref}/src/test/java/zin/rashidi/boot/security/methodauthorization
+
+URL-level security rules alone rarely capture real-world business authorization requirements such as role inheritance, separation of duties, department ownership, or hiding sensitive fields inside an otherwise readable response. Spring Security 7 provides declarative method-level authorization through `@EnableMethodSecurity`, `RoleHierarchy`, `@PreAuthorize`, `@AuthorizeReturnObject`, `@HandleAuthorizationDenied`, and `AuthorizationEventPublisher`.
+
+In this tutorial, we build an HR employee directory API in Spring Boot 4 backed by PostgreSQL, organized as a modular monolith and verified end-to-end with https://testcontainers.com/[Testcontainers] and `RestTestClient`.
+
+== Background
+
+A layered method-security strategy keeps authorization rules next to the domain operations they protect:
+
+. *Role Hierarchy (`RoleHierarchy`)*: Expressing `ROLE_ADMIN > ROLE_HR > ROLE_MANAGER > ROLE_EMPLOYEE` lets higher-privileged roles automatically inherit lower-privileged capabilities without repeating `hasAnyRole(...)` across every expression.
+. *Method-Level Guards (`@PreAuthorize`)*: Service methods enforce role checks, custom domain policy beans (`@departmentAccess.isMemberOf(...)`), and separation-of-duties rules (`#username != authentication.name`).
+. *Field-Level Redaction (`@AuthorizeReturnObject` & `@HandleAuthorizationDenied`)*: Instead of returning `403 Forbidden` when a peer views another employee's profile, `@AuthorizeReturnObject` wraps returned `EmployeeProfile` instances (including elements inside `List<EmployeeProfile>`) in security proxies. Sensitive getters (`getSalary()` and `getTaxId()`) declare `@PreAuthorize` alongside custom `MethodAuthorizationDeniedHandler` implementations that redact salary to `null` and mask tax IDs to `***-**-****`.
+. *Decoupled Security Auditing (`AuthorizationEventPublisher`)*: Registering `SpringAuthorizationEventPublisher` emits `AuthorizationDeniedEvent` instances whenever method authorization fails, allowing an independent audit module to persist both access denials and domain events (`SalaryUpdatedEvent`) in PostgreSQL.
+
+== Modular Monolith Package Structure
+
+Rather than organizing classes into technical layers (`controller`, `service`, `repository`), the application is structured into three acyclic domain modules with `package-private` internals:
+
+* `zin.rashidi.boot.security.methodauthorization.access`: Owns authentication (`UserDetailsService`), `SecurityFilterChain`, `RoleHierarchy`, `AuthorizationEventPublisher`, and reusable field-masking handlers.
+** Public API: link:{source-main}/access/MaskTaxIdHandler.java[`MaskTaxIdHandler`], link:{source-main}/access/RedactSalaryHandler.java[`RedactSalaryHandler`].
+** Internal (`package-private`): link:{source-main}/access/UserAccount.java[`UserAccount`], link:{source-main}/access/UserAccountRepository.java[`UserAccountRepository`], link:{source-main}/access/DatabaseUserDetailsService.java[`DatabaseUserDetailsService`], link:{source-main}/access/MethodSecurityConfiguration.java[`MethodSecurityConfiguration`].
+* `zin.rashidi.boot.security.methodauthorization.employee`: Owns employee persistence, department access policy, method-secured operations, field-level return authorization, and `/api/employees` REST endpoints.
+** Public API: link:{source-main}/employee/EmployeeProfile.java[`EmployeeProfile`], link:{source-main}/employee/DepartmentAccess.java[`DepartmentAccess`], link:{source-main}/employee/UpdateSalaryRequest.java[`UpdateSalaryRequest`], link:{source-main}/employee/SalaryUpdatedEvent.java[`SalaryUpdatedEvent`].
+** Internal (`package-private`): link:{source-main}/employee/Employee.java[`Employee`], link:{source-main}/employee/EmployeeView.java[`EmployeeView`], link:{source-main}/employee/EmployeeRepository.java[`EmployeeRepository`], link:{source-main}/employee/DepartmentAccessPolicy.java[`DepartmentAccessPolicy`], link:{source-main}/employee/EmployeeService.java[`EmployeeService`], link:{source-main}/employee/EmployeeResource.java[`EmployeeResource`], link:{source-main}/employee/EmployeeNotFoundException.java[`EmployeeNotFoundException`], link:{source-main}/employee/EmployeeExceptionHandler.java[`EmployeeExceptionHandler`].
+* `zin.rashidi.boot.security.methodauthorization.audit`: Listens to `SalaryUpdatedEvent` and `AuthorizationDeniedEvent`, persists audit records in PostgreSQL, and exposes the admin-only `/api/audit/events` endpoint.
+** Public API: link:{source-main}/audit/SecurityAuditLog.java[`SecurityAuditLog`], link:{source-main}/audit/AuditEventRecord.java[`AuditEventRecord`].
+** Internal (`package-private`): link:{source-main}/audit/AuditEvent.java[`AuditEvent`], link:{source-main}/audit/AuditEventRepository.java[`AuditEventRepository`], link:{source-main}/audit/SecurityAuditListener.java[`SecurityAuditListener`], link:{source-main}/audit/SecurityAuditService.java[`SecurityAuditService`], link:{source-main}/audit/SecurityAuditResource.java[`SecurityAuditResource`].
+
+Cross-module dependencies remain strictly acyclic (`audit` -> `employee` -> `access`) and interact solely through public contracts and Spring application events.
+
+== Gradle Configuration
+
+The module applies `zin.rashidi.tutorial-conventions` in link:{url-quickref}/build.gradle.kts[`build.gradle.kts`]:
+
+[source,kotlin]
+----
+plugins {
+    id("zin.rashidi.tutorial-conventions")
+}
+
+version = "0.0.1-SNAPSHOT"
+
+dependencies {
+    implementation("org.springframework.boot:spring-boot-starter-data-jdbc")
+    implementation("org.springframework.boot:spring-boot-starter-security")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    runtimeOnly("org.postgresql:postgresql")
+
+    testImplementation("org.springframework.boot:spring-boot-starter-data-jdbc-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-security-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    testImplementation("org.springframework.boot:spring-boot-resttestclient")
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+}
+----
+
+== Configuration and PostgreSQL Schema
+
+In link:{url-quickref}/src/main/resources/application.properties[`application.properties`], we enable RFC 9457 Problem Details:
+
+[source,properties]
+----
+spring.application.name=security-method-authorization
+spring.mvc.problemdetails.enabled=true
+----
+
+Link:{url-quickref}/src/main/resources/schema.sql[`schema.sql`] defines the PostgreSQL tables for `user_accounts`, `employees`, and `security_audit_events`:
+
+[source,sql]
+----
+CREATE TABLE IF NOT EXISTS user_accounts (
+    id       BIGSERIAL PRIMARY KEY,
+    username VARCHAR(50)  NOT NULL UNIQUE,
+    password VARCHAR(255) NOT NULL,
+    role     VARCHAR(30)  NOT NULL,
+    enabled  BOOLEAN      NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS employees (
+    id         BIGSERIAL PRIMARY KEY,
+    username   VARCHAR(50)    NOT NULL UNIQUE,
+    full_name  VARCHAR(120)   NOT NULL,
+    department VARCHAR(80)    NOT NULL,
+    title      VARCHAR(100)   NOT NULL,
+    salary     NUMERIC(12, 2) NOT NULL,
+    tax_id     VARCHAR(20)    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS security_audit_events (
+    id          BIGSERIAL PRIMARY KEY,
+    event_type  VARCHAR(40)              NOT NULL,
+    actor       VARCHAR(50)              NOT NULL,
+    target      VARCHAR(120)             NOT NULL,
+    detail      VARCHAR(255)             NOT NULL,
+    occurred_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+----
+
+== Implementation
+
+=== Enabling Method Security, Role Hierarchy, and Authorization Events
+
+In link:{source-main}/access/MethodSecurityConfiguration.java[`MethodSecurityConfiguration`], `@EnableMethodSecurity` activates `@PreAuthorize`, `@AuthorizeReturnObject`, and `@HandleAuthorizationDenied`. Declaring `RoleHierarchy` and `AuthorizationEventPublisher` beans automatically wires them into Spring Security's method authorization interceptors, while custom handlers return RFC 9457 `ProblemDetail` responses for `401` and `403`:
+
+[source,java]
+----
+@Configuration
+@EnableWebSecurity
+@EnableMethodSecurity
+class MethodSecurityConfiguration {
+
+    @Bean
+    RoleHierarchy roleHierarchy() {
+        return RoleHierarchyImpl.fromHierarchy("""
+                ROLE_ADMIN > ROLE_HR
+                ROLE_HR > ROLE_MANAGER
+                ROLE_MANAGER > ROLE_EMPLOYEE
+                """);
+    }
+
+    @Bean
+    AuthorizationEventPublisher authorizationEventPublisher(ApplicationEventPublisher applicationEventPublisher) {
+        return new SpringAuthorizationEventPublisher(applicationEventPublisher);
+    }
+
+}
+----
+
+=== Field-Level Return Object Authorization and Redaction
+
+Because Java `record` types are `final` and cannot be subclassed by proxies, we expose link:{source-main}/employee/EmployeeProfile.java[`EmployeeProfile`] as a public interface backed by the package-private link:{source-main}/employee/EmployeeView.java[`EmployeeView`]. Sensitive getters declare `@PreAuthorize` and `@HandleAuthorizationDenied`:
+
+[source,java]
+----
+public interface EmployeeProfile {
+
+    Long getId();
+
+    String getUsername();
+
+    String getFullName();
+
+    String getDepartment();
+
+    String getTitle();
+
+    @PreAuthorize("hasRole('HR') or this.username == authentication.name")
+    @HandleAuthorizationDenied(handlerClass = RedactSalaryHandler.class)
+    BigDecimal getSalary();
+
+    @PreAuthorize("hasRole('HR') or this.username == authentication.name")
+    @HandleAuthorizationDenied(handlerClass = MaskTaxIdHandler.class)
+    String getTaxId();
+
+}
+----
+
+When Jackson serializes a proxied `EmployeeProfile`, unauthorized callers receive `null` from link:{source-main}/access/RedactSalaryHandler.java[`RedactSalaryHandler`] and `"***-**-****"` from link:{source-main}/access/MaskTaxIdHandler.java[`MaskTaxIdHandler`], while HR, administrators (via `RoleHierarchy`), and the employee themselves receive the real values.
+
+=== Service-Level Authorization, Custom Domain Policies, and Separation of Duties
+
+In link:{source-main}/employee/EmployeeService.java[`EmployeeService`], each operation declares its method security contract and annotates returned objects and lists with `@AuthorizeReturnObject`:
+
+[source,java]
+----
+@PreAuthorize("hasRole('HR') or (hasRole('MANAGER') and @departmentAccess.isMemberOf(#department, authentication.name))")
+@AuthorizeReturnObject
+List<EmployeeProfile> findByDepartment(String department) {
+    return repository.findAllByDepartmentIgnoreCaseOrderByUsernameAsc(department).stream()
+            .map(EmployeeView::from)
+            .toList();
+}
+
+@Transactional
+@PreAuthorize("hasRole('HR') and #username != authentication.name")
+@AuthorizeReturnObject
+EmployeeProfile updateSalary(String username, BigDecimal newSalary, String actor) {
+    var existing = repository.findByUsername(username)
+            .orElseThrow(() -> new EmployeeNotFoundException(username));
+
+    var saved = repository.save(existing.withSalary(newSalary));
+
+    eventPublisher.publishEvent(new SalaryUpdatedEvent(
+            saved.username(),
+            actor,
+            existing.salary(),
+            saved.salary(),
+            Instant.now()
+    ));
+
+    return EmployeeView.from(saved);
+}
+----
+
+=== Auditing Authorization Denials and Salary Changes
+
+In link:{source-main}/audit/SecurityAuditListener.java[`SecurityAuditListener`], the `audit` module subscribes to both `SalaryUpdatedEvent` and Spring Security's `AuthorizationDeniedEvent`, ignoring HTTP-level anonymous rejections and expected field-level redactions on `EmployeeProfile` so that `security_audit_events` captures actionable method authorization denials:
+
+[source,java]
+----
+@EventListener
+void onAuthorizationDenied(AuthorizationDeniedEvent<?> event) {
+    if (!(event.getSource() instanceof MethodInvocation invocation)) {
+        return;
+    }
+    var declaringClass = invocation.getMethod().getDeclaringClass();
+    if (EmployeeProfile.class.isAssignableFrom(declaringClass)) {
+        return;
+    }
+    var actor = event.getAuthentication().get().getName();
+    var target = declaringClass.getSimpleName() + "#" + invocation.getMethod().getName();
+    repository.save(new AuditEvent(
+            null,
+            "AUTHORIZATION_DENIED",
+            actor,
+            target,
+            "Method authorization denied for " + target,
+            Instant.now()
+    ));
+}
+----
+
+== Integration Testing with Testcontainers and `RestTestClient`
+
+In link:{source-test}/MethodAuthorizationTests.java[`MethodAuthorizationTests`], we start a real PostgreSQL container via link:{source-test}/TestcontainersConfiguration.java[`TestcontainersConfiguration`] (`@ServiceConnection`) and exercise the full filter chain and method interceptors using `RestTestClient`:
+
+* Rejecting unauthenticated requests, unknown usernames, and disabled accounts with `401 Unauthorized` RFC 9457 `ProblemDetail`.
+* Returning unmasked `salary` and `taxId` for an employee's own profile, HR, and `ROLE_ADMIN` (via `RoleHierarchy`), while redacting `salary` to `null` and masking `taxId` for peer profiles.
+* Enforcing `@departmentAccess.isMemberOf(...)` so managers can inspect only their own department (with peers' sensitive fields redacted) while receiving `403 Forbidden` for other departments.
+* Enforcing separation of duties on `PATCH /api/employees/{username}/salary` so HR cannot modify their own salary, and validating both `SALARY_UPDATED` and `AUTHORIZATION_DENIED` events through the admin-only `GET /api/audit/events` endpoint.
+
+== Running the Tests
+
+Execute the module tests or strict verification tasks from the repository root:
+
+[source,bash]
+----
+./gradlew :security:method-authorization:test
+./gradlew :security:method-authorization:check -PstrictConventions=true -PstrictCoverage=true
+----
