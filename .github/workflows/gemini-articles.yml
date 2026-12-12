@@ -2,8 +2,10 @@ name: Write Spring Boot Tutorial (Gemini CLI)
 
 on:
   schedule:
-    # Runs at 00:00 UTC (08:00 AM MYT) every Saturday; gated below for bi-weekly execution
-    - cron: '0 0 * * 6'
+    # Primary: 22:17 UTC Friday (06:17 AM MYT Saturday), avoiding the 00:00 UTC peak
+    - cron: '17 22 * * 5'
+    # Fallback: 10:43 UTC Saturday (06:43 PM MYT Saturday) in case the primary slot is dropped
+    - cron: '43 10 * * 6'
   workflow_dispatch:
     inputs:
       topic:
@@ -11,7 +13,7 @@ on:
         required: false
         type: string
       force_run:
-        description: 'Bypass bi-weekly week number check'
+        description: 'Bypass bi-weekly cadence check'
         required: false
         default: true
         type: boolean
@@ -35,17 +37,40 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           FORCE_RUN: ${{ inputs.force_run }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
-          WEEK_NUM=$(date +%V)
+          set -euo pipefail
+
           if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${FORCE_RUN}" == "true" ]]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
-            echo "Manual dispatch triggered — bypassing bi-weekly check."
-          elif (( 10#$WEEK_NUM % 2 == 0 )); then
+            echo "Manual dispatch triggered — bypassing bi-weekly cadence check."
+            exit 0
+          fi
+
+          MIN_INTERVAL_DAYS=11
+          LAST_PR=$(gh pr list --repo "${REPO}" --state all --author "app/github-actions" --limit 30 \
+            --json number,headRefName,state,createdAt \
+            --jq '[.[] | select((.headRefName | startswith("feat/")) and (.state == "OPEN" or .state == "MERGED"))] | sort_by(.createdAt) | last // empty')
+
+          if [[ -z "${LAST_PR}" ]]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
-            echo "Even ISO week ($WEEK_NUM) — proceeding with scheduled tutorial generation."
+            echo "No previous tutorial PR found — proceeding with scheduled tutorial generation."
+            exit 0
+          fi
+
+          LAST_PR_NUM=$(jq -r '.number' <<< "${LAST_PR}")
+          LAST_PR_DATE=$(jq -r '.createdAt' <<< "${LAST_PR}")
+          LAST_EPOCH=$(date -u -d "${LAST_PR_DATE}" +%s)
+          NOW_EPOCH=$(date -u +%s)
+          ELAPSED_DAYS=$(( (NOW_EPOCH - LAST_EPOCH) / 86400 ))
+
+          if (( ELAPSED_DAYS >= MIN_INTERVAL_DAYS )); then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "Last tutorial PR #${LAST_PR_NUM} was created ${ELAPSED_DAYS} days ago (${LAST_PR_DATE}) — proceeding with tutorial generation."
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "Odd ISO week ($WEEK_NUM) — skipping this week to maintain bi-weekly cadence."
+            echo "Last tutorial PR #${LAST_PR_NUM} was created ${ELAPSED_DAYS} days ago (${LAST_PR_DATE}) — skipping to maintain bi-weekly cadence."
           fi
 
       - name: Checkout Repository
