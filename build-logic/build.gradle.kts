@@ -8,6 +8,7 @@ repositories {
 }
 
 dependencies {
+    implementation(platform(libs.spring.boot.dependencies))
     implementation(libs.spring.boot.gradle.plugin)
     implementation(libs.asm)
 
