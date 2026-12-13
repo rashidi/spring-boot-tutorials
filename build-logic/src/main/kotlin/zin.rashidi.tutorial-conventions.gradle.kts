@@ -38,17 +38,19 @@ dependencies {
 
 val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
 val transitiveSecurityConstraints = listOf(
-    libs.findLibrary("guava").get().get().toString(),
-    libs.findLibrary("lz4-java").get().get().toString(),
-    libs.findLibrary("snappy-java").get().get().toString()
+    libs.findLibrary("guava").get(),
+    libs.findLibrary("lz4-java").get(),
+    libs.findLibrary("snappy-java").get()
 )
 
 configurations.configureEach {
     if (isCanBeDeclared) {
-        transitiveSecurityConstraints.forEach { coordinate ->
-            dependencyConstraints.add(
-                project.dependencies.constraints.create(coordinate) {
-                    because("Resolve Dependabot security alerts for transitive dependencies")
+        transitiveSecurityConstraints.forEach { dependencyProvider ->
+            dependencyConstraints.addLater(
+                dependencyProvider.map { dependency ->
+                    project.dependencies.constraints.create(dependency) {
+                        because("Resolve Dependabot security alerts for transitive dependencies")
+                    }
                 }
             )
         }
