@@ -36,6 +36,27 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
+val transitiveSecurityConstraints = listOf(
+    libs.findLibrary("guava").get(),
+    libs.findLibrary("lz4-java").get(),
+    libs.findLibrary("snappy-java").get()
+)
+
+configurations.configureEach {
+    if (isCanBeDeclared) {
+        transitiveSecurityConstraints.forEach { dependencyProvider ->
+            dependencyConstraints.addLater(
+                dependencyProvider.map { dependency ->
+                    project.dependencies.constraints.create(dependency) {
+                        because("Resolve Dependabot security alerts for transitive dependencies")
+                    }
+                }
+            )
+        }
+    }
+}
+
 val tutorialConventions = extensions.create<TutorialConventionsExtension>("tutorialConventions").apply {
     requireFullCoverage.convention(
         providers.gradleProperty("strictCoverage").map { it.toBoolean() }.orElse(false)
