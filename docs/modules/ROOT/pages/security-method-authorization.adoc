@@ -8,6 +8,7 @@ Rashidi Zin <rashidi@zin.my>
 :source-main: {url-quickref}/src/main/java/zin/rashidi/boot/security/methodauthorization
 :source-test: {url-quickref}/src/test/java/zin/rashidi/boot/security/methodauthorization
 :page-published: 2026-12-12
+:page-updated: 2026-12-14
 
 URL-level security rules alone rarely capture real-world business authorization requirements such as role inheritance, separation of duties, department ownership, or hiding sensitive fields inside an otherwise readable response. Spring Security 7 provides declarative method-level authorization through `@EnableMethodSecurity`, `RoleHierarchy`, `@PreAuthorize`, `@AuthorizeReturnObject`, `@HandleAuthorizationDenied`, and `AuthorizationEventPublisher`.
 
@@ -26,9 +27,9 @@ A layered method-security strategy keeps authorization rules next to the domain 
 
 Rather than organizing classes into technical layers (`controller`, `service`, `repository`), the application is structured into three acyclic domain modules with `package-private` internals:
 
-* `zin.rashidi.boot.security.methodauthorization.access`: Owns authentication (`UserDetailsService`), `SecurityFilterChain`, `RoleHierarchy`, `AuthorizationEventPublisher`, and reusable field-masking handlers.
+* `zin.rashidi.boot.security.methodauthorization.access`: Owns authentication (`UserDetailsService`), `SecurityFilterChain`, stateless CSRF token issuance (`CsrfResource`), `RoleHierarchy`, `AuthorizationEventPublisher`, and reusable field-masking handlers.
 ** Public API: link:{source-main}/access/MaskTaxIdHandler.java[`MaskTaxIdHandler`], link:{source-main}/access/RedactSalaryHandler.java[`RedactSalaryHandler`].
-** Internal (`package-private`): link:{source-main}/access/UserAccount.java[`UserAccount`], link:{source-main}/access/UserAccountRepository.java[`UserAccountRepository`], link:{source-main}/access/DatabaseUserDetailsService.java[`DatabaseUserDetailsService`], link:{source-main}/access/MethodSecurityConfiguration.java[`MethodSecurityConfiguration`].
+** Internal (`package-private`): link:{source-main}/access/UserAccount.java[`UserAccount`], link:{source-main}/access/UserAccountRepository.java[`UserAccountRepository`], link:{source-main}/access/DatabaseUserDetailsService.java[`DatabaseUserDetailsService`], link:{source-main}/access/MethodSecurityConfiguration.java[`MethodSecurityConfiguration`], link:{source-main}/access/CsrfResource.java[`CsrfResource`].
 * `zin.rashidi.boot.security.methodauthorization.employee`: Owns employee persistence, department access policy, method-secured operations, field-level return authorization, and `/api/employees` REST endpoints.
 ** Public API: link:{source-main}/employee/EmployeeProfile.java[`EmployeeProfile`], link:{source-main}/employee/DepartmentAccess.java[`DepartmentAccess`], link:{source-main}/employee/UpdateSalaryRequest.java[`UpdateSalaryRequest`], link:{source-main}/employee/SalaryUpdatedEvent.java[`SalaryUpdatedEvent`].
 ** Internal (`package-private`): link:{source-main}/employee/Employee.java[`Employee`], link:{source-main}/employee/EmployeeView.java[`EmployeeView`], link:{source-main}/employee/EmployeeRepository.java[`EmployeeRepository`], link:{source-main}/employee/DepartmentAccessPolicy.java[`DepartmentAccessPolicy`], link:{source-main}/employee/EmployeeService.java[`EmployeeService`], link:{source-main}/employee/EmployeeResource.java[`EmployeeResource`], link:{source-main}/employee/EmployeeNotFoundException.java[`EmployeeNotFoundException`], link:{source-main}/employee/EmployeeExceptionHandler.java[`EmployeeExceptionHandler`].
@@ -113,7 +114,9 @@ CREATE TABLE IF NOT EXISTS security_audit_events (
 
 === Enabling Method Security, Role Hierarchy, and Authorization Events
 
-In link:{source-main}/access/MethodSecurityConfiguration.java[`MethodSecurityConfiguration`], `@EnableMethodSecurity` activates `@PreAuthorize`, `@AuthorizeReturnObject`, and `@HandleAuthorizationDenied`. Declaring `RoleHierarchy` and `AuthorizationEventPublisher` beans automatically wires them into Spring Security's method authorization interceptors, while custom handlers return RFC 9457 `ProblemDetail` responses for `401` and `403`:
+In link:{source-main}/access/MethodSecurityConfiguration.java[`MethodSecurityConfiguration`], `@EnableMethodSecurity` activates `@PreAuthorize`, `@AuthorizeReturnObject`, and `@HandleAuthorizationDenied`. Declaring `RoleHierarchy` and `AuthorizationEventPublisher` beans automatically wires them into Spring Security's method authorization interceptors, while custom handlers return RFC 9457 `ProblemDetail` responses for `401` and `403`.
+
+Because the API uses HTTP Basic authentication (which browsers automatically attach on subsequent requests), CSRF protection remains enabled while keeping the application stateless via `CookieCsrfTokenRepository` (defaulting to an `HttpOnly` `XSRF-TOKEN` cookie with Spring Security's BREACH-protected token handler). Authenticated clients obtain the cookie and masked token from link:{source-main}/access/CsrfResource.java[`CsrfResource`] (`GET /api/csrf`) before invoking state-changing endpoints such as `PATCH /api/employees/{username}/salary`:
 
 [source,java]
 ----
@@ -134,6 +137,15 @@ class MethodSecurityConfiguration {
     @Bean
     AuthorizationEventPublisher authorizationEventPublisher(ApplicationEventPublisher applicationEventPublisher) {
         return new SpringAuthorizationEventPublisher(applicationEventPublisher);
+    }
+
+    @Bean
+    SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectMapper objectMapper) throws Exception {
+        return http
+                .csrf(csrf -> csrf.csrfTokenRepository(new CookieCsrfTokenRepository()))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                // ...
+                .build();
     }
 
 }
@@ -238,6 +250,7 @@ void onAuthorizationDenied(AuthorizationDeniedEvent<?> event) {
 In link:{source-test}/MethodAuthorizationTests.java[`MethodAuthorizationTests`], we start a real PostgreSQL container via link:{source-test}/TestcontainersConfiguration.java[`TestcontainersConfiguration`] (`@ServiceConnection`) and exercise the full filter chain and method interceptors using `RestTestClient`:
 
 * Rejecting unauthenticated requests, unknown usernames, and disabled accounts with `401 Unauthorized` RFC 9457 `ProblemDetail`.
+* Issuing stateless `HttpOnly` `XSRF-TOKEN` cookies via `GET /api/csrf` without creating an HTTP session, and rejecting `PATCH /api/employees/{username}/salary` requests missing a valid CSRF token with `403 Forbidden` RFC 9457 `ProblemDetail`.
 * Returning unmasked `salary` and `taxId` for an employee's own profile, HR, and `ROLE_ADMIN` (via `RoleHierarchy`), while redacting `salary` to `null` and masking `taxId` for peer profiles.
 * Enforcing `@departmentAccess.isMemberOf(...)` so managers can inspect only their own department (with peers' sensitive fields redacted) while receiving `403 Forbidden` for other departments.
 * Enforcing separation of duties on `PATCH /api/employees/{username}/salary` so HR cannot modify their own salary, and validating both `SALARY_UPDATED` and `AUTHORIZATION_DENIED` events through the admin-only `GET /api/audit/events` endpoint.
