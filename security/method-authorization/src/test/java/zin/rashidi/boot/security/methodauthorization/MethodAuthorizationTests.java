@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.client.RestTestClient;
@@ -268,15 +269,69 @@ class MethodAuthorizationTests {
     }
 
     @Nested
+    @DisplayName("Given stateless cookie-based CSRF protection")
+    class CsrfProtection {
+
+        @Test
+        @DisplayName("When GET /api/csrf is requested by an authenticated user, Then an HttpOnly XSRF-TOKEN cookie and masked CSRF token are returned without creating a session")
+        void issuesStatelessCsrfTokenCookie() {
+            var result = restClient.get()
+                    .uri("/api/csrf")
+                    .headers(headers -> headers.setBasicAuth("diana", "secret"))
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody(CsrfTokenPayload.class)
+                    .returnResult();
+
+            var setCookies = result.getResponseHeaders().get(HttpHeaders.SET_COOKIE);
+            assertThat(setCookies)
+                    .isNotNull()
+                    .anySatisfy(cookie -> assertThat(cookie)
+                            .startsWith("XSRF-TOKEN=")
+                            .contains("HttpOnly"))
+                    .noneMatch(cookie -> cookie.startsWith("JSESSIONID="));
+
+            var body = result.getResponseBody();
+            assertThat(body).isNotNull();
+            assertThat(body.headerName()).isEqualTo("X-XSRF-TOKEN");
+            assertThat(body.parameterName()).isEqualTo("_csrf");
+            assertThat(body.token()).isNotBlank();
+        }
+
+        @Test
+        @DisplayName("When PATCH /api/employees/{username}/salary is called without a CSRF token, Then status is 403 Forbidden with RFC 9457 ProblemDetail")
+        void rejectsStateChangingRequestWithoutCsrfToken() {
+            restClient.patch()
+                    .uri("/api/employees/{username}/salary", "alice")
+                    .headers(headers -> headers.setBasicAuth("diana", "secret"))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(new UpdateSalaryRequest(new BigDecimal("105000.00")))
+                    .exchange()
+                    .expectStatus().isForbidden()
+                    .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                    .expectBody()
+                    .jsonPath("$.title").isEqualTo("Access Denied")
+                    .jsonPath("$.type").isEqualTo("https://rashidi.zin.my/problems/access-denied")
+                    .jsonPath("$.detail").isEqualTo("Invalid or missing CSRF token");
+        }
+
+    }
+
+    @Nested
     @DisplayName("Given salary updates enforcing HR privileges and separation of duties")
     class SalaryUpdateAuthorization {
 
         @Test
         @DisplayName("When HR updates another employee's salary, Then the salary is persisted and a SALARY_UPDATED audit event is recorded")
         void hrUpdatesAnotherEmployeesSalary() {
+            var csrf = fetchCsrfToken("diana", "secret");
+
             restClient.patch()
                     .uri("/api/employees/{username}/salary", "alice")
-                    .headers(headers -> headers.setBasicAuth("diana", "secret"))
+                    .headers(headers -> {
+                        headers.setBasicAuth("diana", "secret");
+                        csrf.applyTo(headers);
+                    })
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(new UpdateSalaryRequest(new BigDecimal("105000.00")))
                     .exchange()
@@ -302,9 +357,14 @@ class MethodAuthorizationTests {
         @Test
         @DisplayName("When ADMIN updates another employee's salary, Then RoleHierarchy grants HR access and persists the change")
         void adminUpdatesSalaryViaRoleHierarchy() {
+            var csrf = fetchCsrfToken("erin", "secret");
+
             restClient.patch()
                     .uri("/api/employees/{username}/salary", "bob")
-                    .headers(headers -> headers.setBasicAuth("erin", "secret"))
+                    .headers(headers -> {
+                        headers.setBasicAuth("erin", "secret");
+                        csrf.applyTo(headers);
+                    })
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(new UpdateSalaryRequest(new BigDecimal("112000.00")))
                     .exchange()
@@ -317,16 +377,22 @@ class MethodAuthorizationTests {
         @Test
         @DisplayName("When HR attempts to update their own salary, Then separation of duties rejects the request with 403 Forbidden and audits the denial")
         void hrCannotUpdateOwnSalary() {
+            var csrf = fetchCsrfToken("diana", "secret");
+
             restClient.patch()
                     .uri("/api/employees/{username}/salary", "diana")
-                    .headers(headers -> headers.setBasicAuth("diana", "secret"))
+                    .headers(headers -> {
+                        headers.setBasicAuth("diana", "secret");
+                        csrf.applyTo(headers);
+                    })
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(new UpdateSalaryRequest(new BigDecimal("200000.00")))
                     .exchange()
                     .expectStatus().isForbidden()
                     .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
                     .expectBody()
-                    .jsonPath("$.title").isEqualTo("Access Denied");
+                    .jsonPath("$.title").isEqualTo("Access Denied")
+                    .jsonPath("$.detail").isEqualTo("Insufficient privileges to perform this operation");
 
             restClient.get()
                     .uri("/api/audit/events")
@@ -343,22 +409,34 @@ class MethodAuthorizationTests {
         @Test
         @DisplayName("When a manager attempts to update an employee's salary, Then status is 403 Forbidden")
         void managerCannotUpdateSalary() {
+            var csrf = fetchCsrfToken("carol", "secret");
+
             restClient.patch()
                     .uri("/api/employees/{username}/salary", "alice")
-                    .headers(headers -> headers.setBasicAuth("carol", "secret"))
+                    .headers(headers -> {
+                        headers.setBasicAuth("carol", "secret");
+                        csrf.applyTo(headers);
+                    })
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(new UpdateSalaryRequest(new BigDecimal("100000.00")))
                     .exchange()
                     .expectStatus().isForbidden()
-                    .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON);
+                    .expectHeader().contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                    .expectBody()
+                    .jsonPath("$.detail").isEqualTo("Insufficient privileges to perform this operation");
         }
 
         @Test
         @DisplayName("When HR attempts to update the salary of an unknown employee, Then status is 404 Not Found with RFC 9457 ProblemDetail")
         void returnsNotFoundWhenUpdatingUnknownEmployeeSalary() {
+            var csrf = fetchCsrfToken("diana", "secret");
+
             restClient.patch()
                     .uri("/api/employees/{username}/salary", "missing")
-                    .headers(headers -> headers.setBasicAuth("diana", "secret"))
+                    .headers(headers -> {
+                        headers.setBasicAuth("diana", "secret");
+                        csrf.applyTo(headers);
+                    })
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(new UpdateSalaryRequest(new BigDecimal("100000.00")))
                     .exchange()
@@ -371,9 +449,14 @@ class MethodAuthorizationTests {
         @Test
         @DisplayName("When HR submits a non-positive salary, Then status is 400 Bad Request with RFC 9457 ProblemDetail")
         void rejectsInvalidSalaryPayload() {
+            var csrf = fetchCsrfToken("diana", "secret");
+
             restClient.patch()
                     .uri("/api/employees/{username}/salary", "alice")
-                    .headers(headers -> headers.setBasicAuth("diana", "secret"))
+                    .headers(headers -> {
+                        headers.setBasicAuth("diana", "secret");
+                        csrf.applyTo(headers);
+                    })
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(new UpdateSalaryRequest(new BigDecimal("-10.00")))
                     .exchange()
@@ -410,6 +493,35 @@ class MethodAuthorizationTests {
                     .jsonPath("$[0].target").isEqualTo("SecurityAuditService#findAll")
                     .jsonPath("$[0].detail").isEqualTo("Method authorization denied for SecurityAuditService#findAll")
                     .jsonPath("$[0].occurredAt").isNotEmpty();
+        }
+
+    }
+
+    private CsrfContext fetchCsrfToken(String username, String password) {
+        var result = restClient.get()
+                .uri("/api/csrf")
+                .headers(headers -> headers.setBasicAuth(username, password))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(CsrfTokenPayload.class)
+                .returnResult();
+
+        var setCookie = result.getResponseHeaders().getFirst(HttpHeaders.SET_COOKIE);
+        assertThat(setCookie).isNotNull();
+        var cookie = setCookie.split(";", 2)[0];
+        var body = result.getResponseBody();
+        assertThat(body).isNotNull();
+        return new CsrfContext(cookie, body.headerName(), body.token());
+    }
+
+    private record CsrfTokenPayload(String headerName, String parameterName, String token) {
+    }
+
+    private record CsrfContext(String cookie, String headerName, String token) {
+
+        void applyTo(HttpHeaders headers) {
+            headers.add(HttpHeaders.COOKIE, cookie);
+            headers.set(headerName, token);
         }
 
     }

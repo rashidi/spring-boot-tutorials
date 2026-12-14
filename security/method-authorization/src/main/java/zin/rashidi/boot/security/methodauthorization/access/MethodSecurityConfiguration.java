@@ -13,11 +13,12 @@ import org.springframework.security.authorization.SpringAuthorizationEventPublis
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
-import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfException;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.URI;
@@ -49,7 +50,7 @@ class MethodSecurityConfiguration {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectMapper objectMapper) throws Exception {
         return http
-                .csrf(AbstractHttpConfigurer::disable)
+                .csrf(csrf -> csrf.csrfTokenRepository(new CookieCsrfTokenRepository()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/**").authenticated()
@@ -65,10 +66,10 @@ class MethodSecurityConfiguration {
                     objectMapper.writeValue(response.getOutputStream(), problem);
                 }))
                 .exceptionHandling(ex -> ex.accessDeniedHandler((request, response, accessDeniedException) -> {
-                    var problem = ProblemDetail.forStatusAndDetail(
-                            HttpStatus.FORBIDDEN,
-                            "Insufficient privileges to perform this operation"
-                    );
+                    var detail = accessDeniedException instanceof CsrfException
+                            ? "Invalid or missing CSRF token"
+                            : "Insufficient privileges to perform this operation";
+                    var problem = ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, detail);
                     problem.setTitle("Access Denied");
                     problem.setType(URI.create("https://rashidi.zin.my/problems/access-denied"));
                     problem.setInstance(URI.create(request.getRequestURI()));
