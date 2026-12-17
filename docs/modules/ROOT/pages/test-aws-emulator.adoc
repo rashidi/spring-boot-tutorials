@@ -1,0 +1,294 @@
+= Spring Test: Testing Spring Cloud AWS (S3 & SQS) with AWS Emulator and Testcontainers
+Rashidi Zin <rashidi@zin.my>
+1.0, December 17, 2026: Initial version
+:toc:
+:icons: font
+:source-highlighter: highlight.js
+:url-quickref: https://github.com/rashidi/spring-boot-tutorials/tree/master/test/aws-emulator
+:source-main: {url-quickref}/src/main/java/zin/rashidi/boot/test/awsemulator
+:source-test: {url-quickref}/src/test/java/zin/rashidi/boot/test/awsemulator
+:page-published: 2026-12-17
+
+Testing Spring Boot applications that integrate with Amazon S3 and Amazon SQS often forces a tradeoff between brittle SDK mocks and slow, shared cloud environments. https://docs.aws.amazon.com/emulator/latest/userguide/what-is-service.html[AWS Emulator] is AWS's official local API emulator that serves AWS APIs over HTTPS with Signature Version 4 (SigV4) request signing, without requiring an AWS account or external auth tokens.
+
+In this tutorial, we build a modular document ingestion and archival service using https://awspring.io/[Spring Cloud AWS] (`S3Template`, `SqsTemplate`, and `@SqsListener`) and verify the full end-to-end pipeline in JUnit 5 using https://testcontainers.com/[Testcontainers], https://docs.aws.amazon.com/emulator/latest/userguide/getting-started-docker.html[AWS Emulator in Docker], `RestTestClient`, and Awaitility.
+
+== Background
+
+Running AWS Emulator inside Testcontainers requires handling four characteristics documented in the https://docs.aws.amazon.com/emulator/latest/userguide/getting-started-docker.html[AWS Emulator Docker guide]:
+
+. *Building the Container Image*: AWS does not publish a prebuilt container image for AWS Emulator. Instead, you build one from a minimal Amazon Linux 2023 `Dockerfile` that installs the official `x86_64` or `aarch64` RPM package.
+. *Per-Run SigV4 Credentials*: On startup, AWS Emulator generates a fresh access key and secret key pair and writes them to `/home/emulator/.aws/emulator/<port>/emulator_credentials`. Requests signed with invalid credentials are rejected with HTTP `403`.
+. *Per-Run Self-Signed HTTPS Certificate*: AWS Emulator serves all services over HTTPS using a freshly generated certificate and exports a passwordless Java PKCS12 truststore to `/home/emulator/.aws/emulator/<port>/truststore.p12`. Instead of disabling TLS verification or mutating the JVM global truststore, we load `truststore.p12` from the container and wire it directly into Spring Cloud AWS's `S3ClientCustomizer` and `SqsAsyncClientCustomizer`.
+. *Path-Style S3 Access and Resource Limits*: Because the emulator serves all services from a single loopback endpoint (`https://127.0.0.1:<port>`), we enable `spring.cloud.aws.s3.path-style-access-enabled=true`, cap container memory to `2 GiB` with no swap, and disable anonymous telemetry via `--telemetry off`.
+
+Crucially, *none* of this test wiring leaks into `src/main`: production code uses standard Spring Cloud AWS abstractions with zero emulator-specific hooks.
+
+== Modular Monolith Package Structure
+
+Instead of grouping classes by technical layers (`controller`, `service`, `repository`), the application is organized into three acyclic domain modules with `package-private` internals:
+
+* `zin.rashidi.boot.test.awsemulator.storage`: Encapsulates Amazon S3 access behind a domain-friendly interface backed by Spring Cloud AWS `S3Template`.
+** Public API: link:{source-main}/storage/ObjectStorage.java[`ObjectStorage`].
+** Internal (`package-private`): link:{source-main}/storage/StorageProperties.java[`StorageProperties`], link:{source-main}/storage/S3ObjectStorage.java[`S3ObjectStorage`].
+* `zin.rashidi.boot.test.awsemulator.document`: Exposes the `/api/documents` REST API, persists uploaded documents in S3 through `ObjectStorage`, and publishes `DocumentUploadedEvent` messages to SQS using `SqsTemplate`.
+** Public API: link:{source-main}/document/DocumentSubmission.java[`DocumentSubmission`], link:{source-main}/document/DocumentContent.java[`DocumentContent`], link:{source-main}/document/DocumentSummary.java[`DocumentSummary`], link:{source-main}/document/DocumentUploadedEvent.java[`DocumentUploadedEvent`].
+** Internal (`package-private`): link:{source-main}/document/DocumentQueueProperties.java[`DocumentQueueProperties`], link:{source-main}/document/DocumentService.java[`DocumentService`], link:{source-main}/document/DocumentResource.java[`DocumentResource`].
+* `zin.rashidi.boot.test.awsemulator.archive`: Consumes `DocumentUploadedEvent` from SQS via `@SqsListener`, reads the raw document from S3, computes a word-count summary, archives it back to S3, and exposes `GET /api/archives/{id}`.
+** Public API: link:{source-main}/archive/ArchivedDocument.java[`ArchivedDocument`].
+** Internal (`package-private`): link:{source-main}/archive/ArchiveService.java[`ArchiveService`], link:{source-main}/archive/ArchiveListener.java[`ArchiveListener`], link:{source-main}/archive/ArchiveResource.java[`ArchiveResource`].
+
+Cross-module dependencies remain strictly acyclic (`archive` -> `document`, `storage`; `document` -> `storage`) and interact exclusively through public APIs and SQS events.
+
+== Gradle Configuration
+
+The module applies `zin.rashidi.tutorial-conventions` and imports the Spring Cloud AWS BOM in link:{url-quickref}/build.gradle.kts[`build.gradle.kts`]:
+
+[source,kotlin]
+----
+plugins {
+    id("zin.rashidi.tutorial-conventions")
+}
+
+version = "0.0.1-SNAPSHOT"
+
+dependencies {
+    implementation(platform(libs.spring.cloud.aws.dependencies))
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("io.awspring.cloud:spring-cloud-aws-starter-s3")
+    implementation("io.awspring.cloud:spring-cloud-aws-starter-sqs")
+
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    testImplementation("org.springframework.boot:spring-boot-resttestclient")
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.awaitility:awaitility")
+    testImplementation("software.amazon.awssdk:apache5-client")
+    testImplementation("software.amazon.awssdk:netty-nio-client")
+}
+----
+
+`software.amazon.awssdk:apache5-client` and `software.amazon.awssdk:netty-nio-client` are version-managed by `spring-cloud-aws-dependencies` and are declared in `testImplementation` so `TestcontainersConfiguration` can configure per-client `TlsTrustManagersProvider` instances for `S3Client` and `SqsAsyncClient`.
+
+== Application Configuration
+
+In link:{url-quickref}/src/main/resources/application.properties[`application.properties`], we enable RFC 9457 Problem Details and declare the logical S3 bucket and SQS queue names:
+
+[source,properties]
+----
+spring.application.name=test-aws-emulator
+spring.mvc.problemdetails.enabled=true
+app.aws.s3.bucket=documents-bucket
+app.aws.sqs.queue=document-uploads
+----
+
+== Implementation
+
+=== Storing and Reading Objects with `S3Template`
+
+In link:{source-main}/storage/S3ObjectStorage.java[`S3ObjectStorage`], Spring Cloud AWS's `S3Template` serializes and deserializes JSON records automatically using Jackson without boilerplate `PutObjectRequest` or `GetObjectRequest` builders:
+
+[source,java]
+----
+@Service
+class S3ObjectStorage implements ObjectStorage {
+
+    private final S3Template s3Template;
+    private final StorageProperties properties;
+
+    S3ObjectStorage(S3Template s3Template, StorageProperties properties) {
+        this.s3Template = s3Template;
+        this.properties = properties;
+    }
+
+    @Override
+    public void store(String key, Object payload) {
+        s3Template.store(properties.bucket(), key, payload);
+    }
+
+    @Override
+    public <T> Optional<T> read(String key, Class<T> type) {
+        if (!s3Template.objectExists(properties.bucket(), key)) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(s3Template.read(properties.bucket(), key, type));
+    }
+
+    @Override
+    public boolean delete(String key) {
+        if (!s3Template.objectExists(properties.bucket(), key)) {
+            return false;
+        }
+        s3Template.deleteObject(properties.bucket(), key);
+        return true;
+    }
+
+}
+----
+
+=== Submitting Documents and Publishing Events with `SqsTemplate`
+
+In link:{source-main}/document/DocumentService.java[`DocumentService`], each submitted document is stored in S3 under `documents/<id>.json` and announced on SQS via `SqsTemplate`:
+
+[source,java]
+----
+DocumentSummary submit(DocumentSubmission submission) {
+    var id = UUID.randomUUID().toString();
+    var key = storageKey(id);
+    objectStorage.store(key, new DocumentContent(id, submission.title(), submission.content()));
+    sqsTemplate.send(queueProperties.queue(), new DocumentUploadedEvent(id, key));
+    return new DocumentSummary(id, submission.title(), key);
+}
+----
+
+=== Consuming SQS Messages with `@SqsListener`
+
+In link:{source-main}/archive/ArchiveListener.java[`ArchiveListener`], `@SqsListener` subscribes to the configured queue and delegates to link:{source-main}/archive/ArchiveService.java[`ArchiveService`], which reads the raw document from S3, counts its words, and writes an `ArchivedDocument` summary under `archives/<id>.json`:
+
+[source,java]
+----
+@Component
+class ArchiveListener {
+
+    private final ArchiveService archiveService;
+
+    ArchiveListener(ArchiveService archiveService) {
+        this.archiveService = archiveService;
+    }
+
+    @SqsListener("${app.aws.sqs.queue}")
+    void onDocumentUploaded(DocumentUploadedEvent event) {
+        archiveService.archive(event);
+    }
+
+}
+----
+
+== Integration Testing with AWS Emulator and Testcontainers
+
+=== Official AWS Emulator `Dockerfile`
+
+Following the https://docs.aws.amazon.com/emulator/latest/userguide/getting-started-docker.html[AWS Emulator Docker guide], link:{url-quickref}/src/test/resources/aws-emulator/Dockerfile[`Dockerfile`] installs the Linux RPM package on `amazonlinux:2023-minimal` and accepts `RPM_ARCH` so it builds cleanly on both `x86_64` and `aarch64` (Apple Silicon / Arm):
+
+[source,dockerfile]
+----
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023-minimal
+ARG RPM_ARCH=x86_64
+ADD https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/latest/aws-emulator-${RPM_ARCH}.rpm /tmp/aws-emulator.rpm
+RUN rpm -i /tmp/aws-emulator.rpm && rm /tmp/aws-emulator.rpm \
+    && mkdir -p /home/emulator && chown 1000 /home/emulator
+USER 1000
+ENV HOME=/home/emulator EMULATOR_BIND_ADDRESS=0.0.0.0
+ENTRYPOINT ["aws-emulator"]
+----
+
+=== Reusable `AwsEmulatorContainer`
+
+In link:{source-test}/AwsEmulatorContainer.java[`AwsEmulatorContainer`], we extend Testcontainers' `GenericContainer` to:
+
+* Build `aws-emulator-tutorial:lts` on first use via `ImageFromDockerfile` (reusing the locally cached image on subsequent runs so repeat executions avoid re-downloading the RPM).
+* Cap memory to `2 GiB` with no swap and disable anonymous telemetry (`--telemetry off`).
+* Wait for the structured startup log line (`emulator server information`).
+* Copy `emulator_credentials` and `truststore.p12` directly from the container in `containerIsStarted(...)` without mounting `~/.aws/emulator` from the host.
+
+[source,java]
+----
+@Override
+protected void containerIsStarted(InspectContainerResponse containerInfo) {
+    super.containerIsStarted(containerInfo);
+    loadCredentials();
+    loadTrustManagers();
+}
+----
+
+=== Wiring Spring Cloud AWS in `TestcontainersConfiguration`
+
+In link:{source-test}/TestcontainersConfiguration.java[`TestcontainersConfiguration`], `DynamicPropertyRegistrar` binds the container's runtime endpoint, region, path-style S3 flag, and generated SigV4 credentials to Spring Cloud AWS properties, while `S3ClientCustomizer` and `SqsAsyncClientCustomizer` configure the SDK HTTP clients to trust the container's `truststore.p12`. An `InitializingBean` creates the S3 bucket and SQS queue before `@SqsListener` starts polling:
+
+[source,java]
+----
+@TestConfiguration(proxyBeanMethods = false)
+public class TestcontainersConfiguration {
+
+    @Bean
+    AwsEmulatorContainer awsEmulatorContainer() {
+        return new AwsEmulatorContainer();
+    }
+
+    @Bean
+    DynamicPropertyRegistrar awsEmulatorProperties(AwsEmulatorContainer emulator) {
+        return registry -> {
+            registry.add("spring.cloud.aws.endpoint", () -> emulator.getEndpoint().toString());
+            registry.add("spring.cloud.aws.region.static", emulator::getRegion);
+            registry.add("spring.cloud.aws.credentials.access-key", emulator::getAccessKey);
+            registry.add("spring.cloud.aws.credentials.secret-key", emulator::getSecretKey);
+            registry.add("spring.cloud.aws.s3.path-style-access-enabled", () -> "true");
+        };
+    }
+
+    @Bean
+    S3ClientCustomizer awsEmulatorS3ClientCustomizer(AwsEmulatorContainer emulator) {
+        return builder -> builder.httpClient(
+                Apache5HttpClient.builder()
+                        .tlsTrustManagersProvider(emulator::getTrustManagers)
+                        .build()
+        );
+    }
+
+    @Bean
+    SqsAsyncClientCustomizer awsEmulatorSqsAsyncClientCustomizer(AwsEmulatorContainer emulator) {
+        return builder -> builder.httpClient(
+                NettyNioAsyncHttpClient.builder()
+                        .tlsTrustManagersProvider(emulator::getTrustManagers)
+                        .build()
+        );
+    }
+
+    @Bean
+    InitializingBean awsEmulatorResourceInitializer(
+            S3Client s3Client,
+            SqsAsyncClient sqsAsyncClient,
+            @Value("${app.aws.s3.bucket}") String bucket,
+            @Value("${app.aws.sqs.queue}") String queue
+    ) {
+        return () -> {
+            var bucketExists = s3Client.listBuckets().buckets().stream()
+                    .anyMatch(existing -> existing.name().equals(bucket));
+            if (!bucketExists) {
+                s3Client.createBucket(request -> request.bucket(bucket));
+            }
+            sqsAsyncClient.createQueue(request -> request.queueName(queue)).join();
+        };
+    }
+
+}
+----
+
+=== End-to-End Test Scenarios
+
+In link:{source-test}/AwsEmulatorIntegrationTests.java[`AwsEmulatorIntegrationTests`], Gherkin `@DisplayName` scenarios exercise the live application against AWS Emulator:
+
+* Uploading a document via `POST /api/documents`, verifying immediate S3 persistence (`S3Template.objectExists` and `GET /api/documents/{id}`), and asserting with Awaitility that `@SqsListener` consumes the SQS event and writes the word-count summary to S3 (`GET /api/archives/{id}`).
+* Deleting a raw document via `DELETE /api/documents/{id}` after archival, confirming `204 No Content`, removal from S3, `404 Not Found` on subsequent document reads, and preservation of the archived summary.
+* Rejecting blank payloads with `400 Bad Request` (`application/problem+json`), returning `404 Not Found` for nonexistent documents or archives, and ignoring orphan SQS events whose S3 key does not exist.
+* Confirming that AWS Emulator enforces SigV4 signing over HTTPS by issuing an S3 `listBuckets` call with invalid credentials and asserting HTTP `403`.
+
+== Running the Tests
+
+Execute the module tests or strict convention and coverage verification from the repository root:
+
+[source,bash]
+----
+./gradlew :test:aws-emulator:test
+./gradlew :test:aws-emulator:check -PstrictConventions=true -PstrictCoverage=true
+----
+
+You can also run the full application locally against a managed AWS Emulator container using link:{source-test}/TestAwsEmulatorApplication.java[`TestAwsEmulatorApplication`]:
+
+[source,bash]
+----
+./gradlew :test:aws-emulator:bootTestRun
+----
+
+NOTE: The first run builds `aws-emulator-tutorial:lts` from the official AWS Emulator RPM (~200 MB download). Subsequent runs reuse the cached local Docker image.

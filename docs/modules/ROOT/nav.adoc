@@ -56,6 +56,7 @@
 ** xref:test-slice-tests-rest.adoc[Spring Test: Slice Testing a REST Application]
 ** xref:test-contract-consumer.adoc[Spring Test: Stubborn Contract Consumer]
 ** xref:test-contract-producer.adoc[Spring Test: Stubborn Contract Producer]
+** xref:test-aws-emulator.adoc[Spring Test: Testing Spring Cloud AWS (S3 & SQS) with AWS Emulator and Testcontainers]
 * Spring Web
 ** xref:web-api-versioning.adoc[Spring Web: First-Class API Versioning with Spring Boot]
 ** xref:web-thymeleaf-xss.adoc[Spring Web: Preventing XSS with Spring Security and Thymeleaf]
