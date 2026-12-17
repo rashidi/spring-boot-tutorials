@@ -1,0 +1,262 @@
+= Spring Boot Testing: AWS Emulator with Testcontainers (RDS for PostgreSQL and S3)
+Rashidi Zin <rashidi@zin.my>
+1.0, December 17, 2026: Initial version
+:toc:
+:icons: font
+:source-highlighter: highlight.js
+:url-quickref: https://github.com/rashidi/spring-boot-tutorials/tree/master/test/aws-emulator
+:source-main: {url-quickref}/src/main/java/zin/rashidi/boot/test/awsemulator
+:source-test: {url-quickref}/src/test/java/zin/rashidi/boot/test/awsemulator
+
+Testing Spring Boot applications that depend on Amazon Web Services (AWS) often forces an awkward trade-off between brittle SDK mocks and slow, costly shared cloud accounts. https://docs.aws.amazon.com/emulator/[AWS Emulator] is AWS's official local emulator built from the published AWS API models, requiring no AWS account and no authentication token.
+
+In this tutorial, we build a Spring Boot 4 document archive API structured as a modular monolith that persists document metadata in **Amazon RDS for PostgreSQL** (via Spring Data JDBC) and document payloads in **Amazon S3** (via AWS SDK for Java v2), and verify both AWS services end-to-end against a throwaway AWS Emulator container managed by https://testcontainers.com/[Testcontainers].
+
+== Background
+
+https://github.com/aws/aws-emulator[AWS Emulator] runs as a single lightweight Rust binary serving AWS APIs over local HTTPS on port `9297`. Several behaviors distinguish it from static HTTP mocks:
+
+. *Per-Run Ephemeral Credentials & SigV4 Verification*: On every startup, the emulator generates a fresh access key (`EMULATOR...`) and secret key in `~/.aws/emulator/9297/emulator_credentials` and rejects requests signed with any other credentials.
+. *Self-Signed TLS Certificate*: The emulator serves HTTPS using a freshly generated CA certificate (`ca.pem` and `truststore.p12`). Instead of disabling TLS verification, we load `ca.pem` into an in-memory `TrustManager[]` for the AWS SDK HTTP client and configure PostgreSQL JDBC with `sslmode=verify-full&sslrootcert=<ca.pem>`.
+. *Real Amazon RDS for PostgreSQL Wire Protocol*: Calling `rds:CreateDBInstance` with `Engine=postgres` provisions both the RDS control-plane resource (queryable via `rds:DescribeDBInstances`) and a live TCP listener speaking the PostgreSQL wire protocol with TLS upgrade (`rds.force_ssl=1`). Setting `EMULATOR_LISTENER_PORT_RANGE=5432` binds that listener deterministically inside the container so Testcontainers can map it to the host JVM.
+. *Stateful In-Memory S3 Store*: Creating buckets and uploading, downloading, or deleting objects through `S3Client` persists state in memory for the lifetime of the container and disappears cleanly when the test run ends.
+
+== Modular Monolith Package Structure
+
+Rather than grouping classes by technical layer (`controller`, `service`, `repository`), the application is sliced into four acyclic domain modules with `package-private` internals:
+
+* `zin.rashidi.boot.test.awsemulator.aws`: Owns shared AWS SDK for Java v2 client wiring (`S3Client`, `RdsClient`, `SdkHttpClient`, and `AwsCredentialsProvider`).
+** Public API: link:{source-main}/aws/AwsProperties.java[`AwsProperties`].
+** Internal (`package-private`): link:{source-main}/aws/AwsClientConfiguration.java[`AwsClientConfiguration`].
+* `zin.rashidi.boot.test.awsemulator.storage`: Owns Amazon S3 object storage operations (`PutObject`, `GetObject`, `DeleteObject`).
+** Public API: link:{source-main}/storage/ObjectStorage.java[`ObjectStorage`], link:{source-main}/storage/StoredObject.java[`StoredObject`], link:{source-main}/storage/StorageProperties.java[`StorageProperties`].
+** Internal (`package-private`): link:{source-main}/storage/S3ObjectStorage.java[`S3ObjectStorage`].
+* `zin.rashidi.boot.test.awsemulator.database`: Owns Amazon RDS instance inspection (`DescribeDBInstances`) and exposes `/api/database`.
+** Public API: link:{source-main}/database/DatabaseInspector.java[`DatabaseInspector`], link:{source-main}/database/DatabaseInstanceInfo.java[`DatabaseInstanceInfo`], link:{source-main}/database/DatabaseProperties.java[`DatabaseProperties`].
+** Internal (`package-private`): link:{source-main}/database/RdsDatabaseInspector.java[`RdsDatabaseInspector`], link:{source-main}/database/DatabaseResource.java[`DatabaseResource`].
+* `zin.rashidi.boot.test.awsemulator.document`: Coordinates storing document payloads in S3 via `ObjectStorage`, persisting metadata in RDS for PostgreSQL via Spring Data JDBC, and serving `/api/documents`.
+** Public API: link:{source-main}/document/DocumentArchive.java[`DocumentArchive`], link:{source-main}/document/CreateDocumentRequest.java[`CreateDocumentRequest`], link:{source-main}/document/DocumentSummary.java[`DocumentSummary`], link:{source-main}/document/DocumentContent.java[`DocumentContent`].
+** Internal (`package-private`): link:{source-main}/document/Document.java[`Document`], link:{source-main}/document/DocumentRepository.java[`DocumentRepository`], link:{source-main}/document/DocumentArchiveService.java[`DocumentArchiveService`], link:{source-main}/document/DocumentResource.java[`DocumentResource`], link:{source-main}/document/DocumentNotFoundException.java[`DocumentNotFoundException`], link:{source-main}/document/DocumentExceptionHandler.java[`DocumentExceptionHandler`].
+
+== Gradle Configuration
+
+The module applies `zin.rashidi.tutorial-conventions` and imports the centralized AWS SDK for Java v2 BOM (`libs.aws.sdk.bom`) in link:{url-quickref}/build.gradle.kts[`build.gradle.kts`]:
+
+[source,kotlin]
+----
+plugins {
+    id("zin.rashidi.tutorial-conventions")
+}
+
+version = "0.0.1-SNAPSHOT"
+
+dependencies {
+    implementation(platform(libs.aws.sdk.bom))
+
+    implementation("org.springframework.boot:spring-boot-starter-data-jdbc")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("software.amazon.awssdk:rds")
+    implementation("software.amazon.awssdk:s3")
+    implementation("software.amazon.awssdk:url-connection-client")
+    runtimeOnly("org.postgresql:postgresql")
+
+    testImplementation("org.springframework.boot:spring-boot-starter-data-jdbc-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    testImplementation("org.springframework.boot:spring-boot-resttestclient")
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+}
+----
+
+== Application Configuration and RDS Schema
+
+In link:{url-quickref}/src/main/resources/application.properties[`application.properties`], we configure the default AWS region, S3 bucket, RDS DB instance identifier, RFC 9457 Problem Details, and schema initialization:
+
+[source,properties]
+----
+spring.application.name=test-aws-emulator
+spring.mvc.problemdetails.enabled=true
+spring.sql.init.mode=always
+aws.region=us-east-1
+aws.s3.bucket=documents
+aws.rds.db-instance-identifier=documents-db
+----
+
+Link:{url-quickref}/src/main/resources/schema.sql[`schema.sql`] creates the `documents` table inside the Amazon RDS for PostgreSQL database:
+
+[source,sql]
+----
+CREATE TABLE IF NOT EXISTS documents (
+    id           BIGSERIAL PRIMARY KEY,
+    title        VARCHAR(120)             NOT NULL,
+    content_type VARCHAR(100)             NOT NULL,
+    s3_bucket    VARCHAR(63)              NOT NULL,
+    s3_key       VARCHAR(255)             NOT NULL UNIQUE,
+    etag         VARCHAR(128)             NOT NULL,
+    size_bytes   BIGINT                   NOT NULL,
+    created_at   TIMESTAMP WITH TIME ZONE NOT NULL
+);
+----
+
+== Implementation
+
+=== Shared AWS SDK v2 Client Configuration
+
+In link:{source-main}/aws/AwsClientConfiguration.java[`AwsClientConfiguration`], production code stays completely unaware of AWS Emulator. When `aws.endpoint` and static credentials are omitted, the SDK uses `DefaultCredentialsProvider` and standard AWS endpoints. An optional `ObjectProvider<TlsTrustManagersProvider>` hook allows tests to supply a trust manager for the emulator's self-signed CA without disabling TLS verification:
+
+[source,java]
+----
+@Configuration(proxyBeanMethods = false)
+class AwsClientConfiguration {
+
+    @Bean
+    SdkHttpClient awsSdkHttpClient(ObjectProvider<TlsTrustManagersProvider> trustManagersProvider) {
+        var builder = UrlConnectionHttpClient.builder();
+        trustManagersProvider.ifAvailable(builder::tlsTrustManagersProvider);
+        return builder.build();
+    }
+
+    @Bean
+    S3Client s3Client(
+            AwsProperties properties,
+            AwsCredentialsProvider credentialsProvider,
+            SdkHttpClient httpClient
+    ) {
+        var builder = S3Client.builder()
+                .region(Region.of(properties.region()))
+                .credentialsProvider(credentialsProvider)
+                .httpClient(httpClient);
+
+        if (properties.endpoint() != null) {
+            builder.endpointOverride(properties.endpoint()).forcePathStyle(true);
+        }
+
+        return builder.build();
+    }
+
+    @Bean
+    RdsClient rdsClient(
+            AwsProperties properties,
+            AwsCredentialsProvider credentialsProvider,
+            SdkHttpClient httpClient
+    ) {
+        var builder = RdsClient.builder()
+                .region(Region.of(properties.region()))
+                .credentialsProvider(credentialsProvider)
+                .httpClient(httpClient);
+
+        if (properties.endpoint() != null) {
+            builder.endpointOverride(properties.endpoint());
+        }
+
+        return builder.build();
+    }
+
+}
+----
+
+=== Amazon S3 Object Storage (`storage`)
+
+Link:{source-main}/storage/S3ObjectStorage.java[`S3ObjectStorage`] implements the public link:{source-main}/storage/ObjectStorage.java[`ObjectStorage`] boundary using `S3Client` to upload, download, and delete objects from the configured bucket.
+
+=== Amazon RDS for PostgreSQL Inspection (`database`)
+
+Link:{source-main}/database/RdsDatabaseInspector.java[`RdsDatabaseInspector`] calls `rdsClient.describeDBInstances(...)` to report the primary PostgreSQL DB instance's identifier, engine, version, availability status, database name, and endpoint through `GET /api/database` (link:{source-main}/database/DatabaseResource.java[`DatabaseResource`]).
+
+=== Document Archive (`document`)
+
+Link:{source-main}/document/DocumentArchiveService.java[`DocumentArchiveService`] orchestrates both AWS services behind link:{source-main}/document/DocumentResource.java[`DocumentResource`]:
+
+* `POST /api/documents`: Uploads UTF-8 bytes to S3 via `ObjectStorage`, persists the resulting bucket, key, ETag, byte length, and microsecond-precision timestamp to RDS for PostgreSQL via Spring Data JDBC (`DocumentRepository`), and returns `201 Created`.
+* `GET /api/documents` and `GET /api/documents/{id}`: Queries document metadata from RDS for PostgreSQL (returning RFC 9457 `404 Not Found` via link:{source-main}/document/DocumentExceptionHandler.java[`DocumentExceptionHandler`] when absent).
+* `GET /api/documents/{id}/content`: Looks up the S3 key in RDS for PostgreSQL and streams the object content from S3 with its stored `Content-Type`.
+* `DELETE /api/documents/{id}`: Removes the object from S3 and deletes the metadata record from RDS for PostgreSQL (`204 No Content`).
+
+== Running AWS Emulator with Testcontainers
+
+=== GPG-Verified Container Image
+
+Because AWS does not publish a prebuilt container image for AWS Emulator, link:{url-quickref}/src/test/resources/aws-emulator/Dockerfile[`src/test/resources/aws-emulator/Dockerfile`] builds a minimal Amazon Linux 2023 image from the pinned official RPM (`1.0.1295`) and verifies its detached GPG signature against AWS's published key fingerprint:
+
+[source,dockerfile]
+----
+ARG EMULATOR_VERSION=1.0.1295
+
+FROM public.ecr.aws/amazonlinux/amazonlinux:2023-minimal
+ARG EMULATOR_VERSION
+RUN set -eux; \
+    base="https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS"; \
+    rpm="aws-emulator-${EMULATOR_VERSION}-1-$(uname -m).rpm"; \
+    fingerprint="98BCF336A3BE53B734E967C52E5BF49BD940F624"; \
+    curl -fsSLo "/tmp/${rpm}" "${base}/${rpm}"; \
+    curl -fsSLo "/tmp/${rpm}.sig" "${base}/${rpm}.sig"; \
+    curl -fsSLo /tmp/aws-emulator-key.asc "https://downloads.aws.com/keys/gpg/current.asc"; \
+    gpg --batch --no-autostart --import /tmp/aws-emulator-key.asc; \
+    gpg --batch --with-colons --fingerprint | grep -q "^fpr:::::::::${fingerprint}:"; \
+    gpg --batch --verify "/tmp/${rpm}.sig" "/tmp/${rpm}"; \
+    rpm -i "/tmp/${rpm}"; \
+    rpm -q aws-emulator | grep -F "aws-emulator-${EMULATOR_VERSION}-"; \
+    rm -rf "/tmp/${rpm}" "/tmp/${rpm}.sig" /tmp/aws-emulator-key.asc /root/.gnupg; \
+    mkdir -p /home/emulator; \
+    chown 1000 /home/emulator
+USER 1000
+ENV HOME=/home/emulator
+EXPOSE 9297
+ENTRYPOINT ["aws-emulator", "-b", "0.0.0.0"]
+----
+
+=== Custom `AwsEmulatorContainer`
+
+Link:{source-test}/AwsEmulatorContainer.java[`AwsEmulatorContainer`] extends Testcontainers' `GenericContainer`:
+
+* Builds and caches `localhost/aws-emulator:1.0.1295` on first use via `ImageFromDockerfile(..., false)` so subsequent runs boot in under two seconds.
+* Disables usage telemetry (`EMULATOR_TELEMETRY=off`), caps container memory to `2 GiB`, and pins resource listeners to container port `5432` via `EMULATOR_LISTENER_PORT_RANGE=5432`.
+* Exposes both `9297` (AWS HTTPS API) and `5432` (RDS PostgreSQL wire listener) and waits for `GET /__admin/health` to return `200 OK` with body `ok`.
+* Extracts `/home/emulator/.aws/emulator/9297/emulator_credentials` and `ca.pem` on startup, exposing `getAccessKey()`, `getSecretKey()`, `getTrustManagers()`, and `getRdsJdbcUrl(...)`:
+
+[source,java]
+----
+public String getRdsJdbcUrl(String databaseName, int containerPort) {
+    return "jdbc:postgresql://" + getHost() + ":" + getMappedPort(containerPort) + "/" + databaseName
+            + "?sslmode=verify-full&sslrootcert=" + caCertificatePath.toAbsolutePath()
+            + "&assumeMinServerVersion=16.0&ApplicationName=";
+}
+----
+
+NOTE: Two JDBC adjustments are needed for AWS Emulator's PostgreSQL wire server: `assumeMinServerVersion=16.0&ApplicationName=` instructs PgJDBC to skip its initial `SET application_name` setup query, and link:{source-test}/TestcontainersConfiguration.java[`TestcontainersConfiguration`] registers a `DriverManagerDataSource` bean in tests to bypass HikariCP's startup `SHOW TRANSACTION ISOLATION LEVEL` probe (which AWS Emulator rejects with `unrecognized configuration parameter "TRANSACTIONISOLATIONLEVEL"`). Production deployments remain unaffected and use HikariCP by default.
+
+=== Provisioning S3 and RDS for PostgreSQL in `TestcontainersConfiguration`
+
+Link:{source-test}/TestcontainersConfiguration.java[`TestcontainersConfiguration`] registers `AwsEmulatorContainer` as a Spring Bean, provisions the `documents` S3 bucket (`S3Client.createBucket`) and the `documents-db` Amazon RDS for PostgreSQL instance (`RdsClient.createDBInstance` + `waitUntilDBInstanceAvailable`), wires the `TlsTrustManagersProvider` and `DataSource`, and publishes `aws.*` properties via `DynamicPropertyRegistrar`.
+
+== Verification
+
+Link:{source-test}/AwsEmulatorIntegrationTests.java[`AwsEmulatorIntegrationTests`] boots the full Spring Boot application against the Testcontainers-managed AWS Emulator and verifies:
+
+* `GET /api/database` returns the live RDS for PostgreSQL instance metadata (`engine=postgres`, `status=available`, `dbName=documents`, `endpointPort=5432`).
+* `POST /api/documents` uploads the payload to S3 (verified directly via `S3Client.getObjectAsBytes`), persists metadata in RDS for PostgreSQL over TLS (`sslmode=verify-full`), and serves `GET /api/documents`, `GET /api/documents/{id}`, and `GET /api/documents/{id}/content`.
+* `DELETE /api/documents/{id}` deletes both the S3 object (verified via `HeadObject` throwing `NoSuchKeyException`) and the RDS PostgreSQL record (`404 Not Found`).
+* Missing IDs return RFC 9457 `404 Not Found` Problem Details and invalid payloads return `400 Bad Request`.
+* Requests signed with invalid SigV4 credentials are rejected by AWS Emulator with HTTP `403`.
+
+Link:{source-test}/aws/AwsClientConfigurationTests.java[`AwsClientConfigurationTests`] additionally verifies both the default AWS SDK configuration path (no endpoint override, `DefaultCredentialsProvider`) and the custom emulator override path.
+
+== Running the Tests
+
+Run the module tests, strict convention/coverage checks, or launch the app locally against a throwaway AWS Emulator from the repository root:
+
+[source,bash]
+----
+./gradlew :test:aws-emulator:test
+./gradlew :test:aws-emulator:check -PstrictConventions=true -PstrictCoverage=true --isolated-projects
+./gradlew :test:aws-emulator:bootTestRun
+----
+
+NOTE: The first run builds the GPG-verified AWS Emulator Docker image (~255 MB RPM download) and caches it in your local Docker daemon. Subsequent runs reuse the cached image and start the emulator in under two seconds.
+
+== Limitations to Keep in Mind
+
+* *Not a Security Test Environment*: AWS Emulator enforces SigV4 signatures using its generated credentials, but it does not evaluate IAM policies or S3 bucket policies the same way AWS does. Validate IAM permissions in a real AWS environment before production.
+* *In-Memory Ephemeral State*: All S3 buckets, objects, and RDS PostgreSQL databases live in memory and are discarded as soon as the Testcontainers container stops.
+* *SQL Engine Fidelity*: AWS Emulator's RDS for PostgreSQL endpoint implements the PostgreSQL wire protocol over an embedded SQL engine rather than running a full PostgreSQL server process; run database migrations against a real PostgreSQL or RDS instance for PostgreSQL-specific extensions and DDL features.
