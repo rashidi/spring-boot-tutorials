@@ -596,6 +596,11 @@ code, kbd, pre {
 .hljs-deletion { color: #fca5a5; }
 
 /* Admonitions as soft cards */
+.doc .admonitionblock > table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
 .doc .admonitionblock td.content {
   background: var(--sbt-surface);
   border: 1px solid var(--sbt-border);
@@ -1192,8 +1197,56 @@ footer.footer {
   }
 
   .doc .admonitionblock > table {
+    background-color: transparent !important;
+    border: 0 !important;
+  }
+
+  .doc .admonitionblock td.content {
     background-color: var(--sbt-surface) !important;
     border-color: var(--sbt-border-strong) !important;
+    border-left-color: var(--sbt-text-muted) !important;
+    color: var(--sbt-text-secondary) !important;
+  }
+
+  .doc .admonitionblock.note td.content {
+    background-color: rgba(59, 130, 246, 0.12) !important;
+    border-color: rgba(59, 130, 246, 0.3) !important;
+    border-left-color: #3b82f6 !important;
+  }
+
+  .doc .admonitionblock.tip td.content {
+    background-color: rgba(74, 222, 128, 0.1) !important;
+    border-color: rgba(74, 222, 128, 0.28) !important;
+    border-left-color: var(--sbt-accent) !important;
+  }
+
+  .doc .admonitionblock.important td.content {
+    background-color: rgba(239, 68, 68, 0.12) !important;
+    border-color: rgba(239, 68, 68, 0.3) !important;
+    border-left-color: #ef4444 !important;
+  }
+
+  .doc .admonitionblock.warning td.content {
+    background-color: rgba(245, 158, 11, 0.12) !important;
+    border-color: rgba(245, 158, 11, 0.3) !important;
+    border-left-color: #f59e0b !important;
+  }
+
+  .doc .admonitionblock.caution td.content {
+    background-color: rgba(168, 85, 247, 0.12) !important;
+    border-color: rgba(168, 85, 247, 0.3) !important;
+    border-left-color: #a855f7 !important;
+  }
+
+  .doc .admonitionblock td.content .title,
+  .doc .admonitionblock td.content strong {
+    color: var(--sbt-text) !important;
+  }
+
+  .doc .admonitionblock td.content :not(pre) > code {
+    background-color: rgba(2, 6, 23, 0.55) !important;
+    border-color: rgba(148, 163, 184, 0.25) !important;
+    color: var(--sbt-inline-code-text) !important;
   }
 
   footer,
