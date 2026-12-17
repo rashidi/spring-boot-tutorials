@@ -41,7 +41,7 @@ Tutorials are organized as `<category>/<tutorial>` Gradle submodules (e.g., `dat
 | Spring Security (One-Time Token login, fine-grained method authorization)
 
 | link:test/[`test`]
-| Slice testing, RestAssured BDD, `TestExecutionListener`, Spring Cloud Contract / Stubborn Contract
+| AWS Emulator (Testcontainers + Spring Cloud AWS S3 & SQS), slice testing, RestAssured BDD, `TestExecutionListener`, Spring Cloud Contract / Stubborn Contract
 
 | link:web/[`web`]
 | API Versioning, `RestClient` and retries, Problem Details (RFC 9457), Virtual Threads, Thymeleaf XSS prevention

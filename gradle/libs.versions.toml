@@ -9,6 +9,7 @@ snappy-java = "1.1.10.12"
 spring-ai = "2.1.0"
 spring-boot = "4.2.0"
 spring-cloud = "2026.0.0"
+spring-cloud-aws = "4.3.0-M1"
 spring-modulith = "2.2.0"
 stubborn-contract = "0.2.4"
 
@@ -22,6 +23,7 @@ snappy-java = { module = "org.xerial.snappy:snappy-java", version.ref = "snappy-
 spring-ai-bom = { module = "org.springframework.ai:spring-ai-bom", version.ref = "spring-ai" }
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
 spring-boot-gradle-plugin = { module = "org.springframework.boot:spring-boot-gradle-plugin", version.ref = "spring-boot" }
+spring-cloud-aws-dependencies = { module = "io.awspring.cloud:spring-cloud-aws-dependencies", version.ref = "spring-cloud-aws" }
 spring-cloud-dependencies = { module = "org.springframework.cloud:spring-cloud-dependencies", version.ref = "spring-cloud" }
 spring-modulith-bom = { module = "org.springframework.modulith:spring-modulith-bom", version.ref = "spring-modulith" }
 stubborn-contract-dependencies = { module = "sh.stubborn:stubborn-contract-dependencies", version.ref = "stubborn-contract" }
