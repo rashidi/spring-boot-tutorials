@@ -111,7 +111,7 @@ class S3ObjectStorage implements ObjectStorage {
         if (!s3Template.objectExists(properties.bucket(), key)) {
             return Optional.empty();
         }
-        return Optional.of(s3Template.read(properties.bucket(), key, type));
+        return Optional.ofNullable(s3Template.read(properties.bucket(), key, type));
     }
 
     @Override

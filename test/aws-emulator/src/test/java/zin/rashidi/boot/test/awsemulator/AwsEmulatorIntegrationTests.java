@@ -196,6 +196,42 @@ class AwsEmulatorIntegrationTests {
                     .untilAsserted(() -> assertThat(s3Template.objectExists(bucket, "archives/" + orphanId + ".json")).isFalse());
         }
 
+        @Test
+        @DisplayName("When S3 documents have null or blank content and SQS events arrive, Then they are archived with zero word count")
+        void archivesNullAndBlankContentWithZeroWordCount() {
+            var nullDoc = new DocumentContent("null-content-doc", "Empty Payload", null);
+            var blankDoc = new DocumentContent("blank-content-doc", "Whitespace Payload", "   \t\n  ");
+            var nullKey = "documents/" + nullDoc.id() + ".json";
+            var blankKey = "documents/" + blankDoc.id() + ".json";
+
+            s3Template.store(bucket, nullKey, nullDoc);
+            s3Template.store(bucket, blankKey, blankDoc);
+            sqsTemplate.send(queue, new DocumentUploadedEvent(nullDoc.id(), nullKey));
+            sqsTemplate.send(queue, new DocumentUploadedEvent(blankDoc.id(), blankKey));
+
+            await().atMost(Duration.ofSeconds(15))
+                    .pollInterval(Duration.ofMillis(250))
+                    .untilAsserted(() -> {
+                        var archivedNull = restClient.get()
+                                .uri("/api/archives/{id}", nullDoc.id())
+                                .exchange()
+                                .expectStatus().isOk()
+                                .expectBody(ArchivedDocument.class)
+                                .returnResult()
+                                .getResponseBody();
+                        var archivedBlank = restClient.get()
+                                .uri("/api/archives/{id}", blankDoc.id())
+                                .exchange()
+                                .expectStatus().isOk()
+                                .expectBody(ArchivedDocument.class)
+                                .returnResult()
+                                .getResponseBody();
+
+                        assertThat(archivedNull).isEqualTo(new ArchivedDocument(nullDoc.id(), "Empty Payload", 0));
+                        assertThat(archivedBlank).isEqualTo(new ArchivedDocument(blankDoc.id(), "Whitespace Payload", 0));
+                    });
+        }
+
     }
 
     @Nested

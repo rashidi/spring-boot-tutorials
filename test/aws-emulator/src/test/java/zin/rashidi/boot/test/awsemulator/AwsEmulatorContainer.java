@@ -89,6 +89,9 @@ public class AwsEmulatorContainer extends GenericContainer<AwsEmulatorContainer>
                 EMULATOR_STATE_DIR + "/emulator_credentials",
                 inputStream -> new String(inputStream.readAllBytes(), StandardCharsets.UTF_8)
         );
+        if (credentialsFile == null) {
+            throw new IllegalStateException("Failed to copy credentials file from AWS Emulator container");
+        }
         for (var line : credentialsFile.lines().toList()) {
             var trimmed = line.trim();
             if (trimmed.startsWith("aws_access_key_id")) {
@@ -119,6 +122,9 @@ public class AwsEmulatorContainer extends GenericContainer<AwsEmulatorContainer>
                     }
                 }
         );
+        if (this.trustManagers == null) {
+            throw new IllegalStateException("Failed to copy truststore file from AWS Emulator container");
+        }
     }
 
     private static Future<String> resolveImage() {

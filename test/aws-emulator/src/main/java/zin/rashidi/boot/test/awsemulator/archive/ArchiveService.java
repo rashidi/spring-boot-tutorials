@@ -19,7 +19,8 @@ class ArchiveService {
     void archive(DocumentUploadedEvent event) {
         objectStorage.read(event.storageKey(), DocumentContent.class)
                 .ifPresent(document -> {
-                    int wordCount = document.content().trim().split("\\s+").length;
+                    var content = document.content();
+                    int wordCount = (content == null || content.isBlank()) ? 0 : content.trim().split("\\s+").length;
                     var archived = new ArchivedDocument(document.id(), document.title(), wordCount);
                     objectStorage.store(archiveKey(document.id()), archived);
                 });
