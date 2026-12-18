@@ -1,0 +1,312 @@
+= Spring Cloud Gateway Server Web MVC: Virtual Threads, Local Response Cache, and Circuit Breakers
+Rashidi Zin <rashidi@zin.my>
+1.0, December 18, 2026: Initial version
+:toc:
+:icons: font
+:source-highlighter: highlight.js
+:url-quickref: https://github.com/rashidi/spring-boot-tutorials/tree/master/core/cloud-gateway-webmvc
+:source-main: {url-quickref}/src/main/java/zin/rashidi/boot/core/cloudgateway
+:source-test: {url-quickref}/src/test/java/zin/rashidi/boot/core/cloudgateway
+
+Building an API gateway in Spring Boot no longer requires adopting a reactive WebFlux stack. https://docs.spring.io/spring-cloud-gateway/reference/spring-cloud-gateway-server-webmvc.html[Spring Cloud Gateway Server Web MVC] runs directly on Spring MVC and the Servlet API, pairing naturally with Java 25 virtual threads, servlet observability, and synchronous persistence.
+
+With Spring Cloud 2026.0 (Paddington) and Spring Boot 4.2, Gateway Server Web MVC introduces route-level Caffeine caching via `LocalResponseCache`, adopts Spring Framework 7's core retry implementation for the `Retry` filter, and integrates cleanly with Resilience4j circuit breakers and RFC 9457 `ProblemDetail` fallbacks.
+
+In this tutorial, we build a modular API gateway in Spring Boot 4.2 backed by Java 25 virtual threads and PostgreSQL, and verify routing, correlation ID propagation, local response caching, idempotent retries, and circuit breaker fallbacks end-to-end with https://testcontainers.com/[Testcontainers] (WireMock + PostgreSQL) and `RestTestClient`.
+
+== Background
+
+A production edge gateway enforces cross-cutting policies consistently before requests reach upstream microservices:
+
+. *Functional WebMvc.fn Routing (`GatewayRouterFunctions`)*: Routes declare predicates, path transformations (`stripPrefix`), upstream destinations (`uri`), and response metadata (`addResponseHeader`) as type-safe `RouterFunction<ServerResponse>` beans.
+. *Route-Level `LocalResponseCache` (Spring Cloud 2026.0)*: Adding `com.github.ben-manes.caffeine:caffeine` enables per-route response caching with strict HTTP cacheability rules—caching eligible bodiless `GET` responses, recalculating remaining `max-age`, forwarding `Cache-Control: no-cache` upstream, and refusing to cache `private` or `no-store` payloads.
+. *Framework Core Retry (`RetryFilterFunctions`)*: When Spring Retry is absent from the classpath (or `spring.cloud.gateway.server.webmvc.use-framework-retry-filter=true` is set), the `Retry` filter uses Spring Framework 7's core retry support with exponential backoff to recover from transient `5xx` errors on safe, idempotent `GET` requests without retrying `POST` mutations.
+. *Resilience4j Circuit Breakers & RFC 9457 Fallbacks*: Wrapping an upstream route in `CircuitBreakerFilterFunctions.circuitBreaker(...)` trips on configured `5xx` status codes (`502`, `503`, `504`), short-circuits calls once `OPEN`, forwards to a local `FallbackResource` returning `503 Service Unavailable` (`application/problem+json`), and records every fallback incident in PostgreSQL via a decoupled domain event.
+
+== Modular Monolith Package Structure
+
+Instead of grouping classes by technical layers (`controller`, `service`, `repository`), the gateway is structured into three acyclic domain modules with `package-private` internals:
+
+* `zin.rashidi.boot.core.cloudgateway.routing`: Owns gateway upstream configuration, correlation ID propagation, and functional `RouterFunction` definitions for the `catalog`, `orders`, and `inventory` routes.
+** Public API: link:{source-main}/routing/GatewayHeaders.java[`GatewayHeaders`].
+** Internal (`package-private`): link:{source-main}/routing/GatewayProperties.java[`GatewayProperties`], link:{source-main}/routing/CorrelationIdFilter.java[`CorrelationIdFilter`], link:{source-main}/routing/GatewayRoutesConfiguration.java[`GatewayRoutesConfiguration`].
+* `zin.rashidi.boot.core.cloudgateway.resilience`: Owns Resilience4j circuit breaker configuration, the local `/internal/fallback/{service}` RFC 9457 fallback endpoint, and `GatewayFallbackEvent` publication.
+** Public API: link:{source-main}/resilience/GatewayFallbackEvent.java[`GatewayFallbackEvent`].
+** Internal (`package-private`): link:{source-main}/resilience/CircuitBreakerConfiguration.java[`CircuitBreakerConfiguration`], link:{source-main}/resilience/FallbackResource.java[`FallbackResource`].
+* `zin.rashidi.boot.core.cloudgateway.audit`: Subscribes to `GatewayFallbackEvent`, persists fallback incidents in PostgreSQL with Spring Data JDBC, and exposes `GET /api/gateway/fallbacks`.
+** Public API: link:{source-main}/audit/FallbackAuditLog.java[`FallbackAuditLog`], link:{source-main}/audit/FallbackIncidentRecord.java[`FallbackIncidentRecord`].
+** Internal (`package-private`): link:{source-main}/audit/FallbackIncident.java[`FallbackIncident`], link:{source-main}/audit/FallbackIncidentRepository.java[`FallbackIncidentRepository`], link:{source-main}/audit/FallbackAuditListener.java[`FallbackAuditListener`], link:{source-main}/audit/FallbackAuditService.java[`FallbackAuditService`], link:{source-main}/audit/FallbackAuditResource.java[`FallbackAuditResource`].
+
+Cross-module dependencies remain strictly acyclic (`audit` -> `resilience` -> `routing`) and interact exclusively through public contracts and Spring application events.
+
+== Gradle Configuration
+
+The module applies `zin.rashidi.tutorial-conventions` and imports the Spring Cloud BOM (`spring-cloud-dependencies`) from the version catalog in link:{url-quickref}/build.gradle.kts[`build.gradle.kts`]:
+
+[source,kotlin]
+----
+plugins {
+    id("zin.rashidi.tutorial-conventions")
+}
+
+version = "0.0.1-SNAPSHOT"
+
+dependencies {
+    implementation(platform(libs.spring.cloud.dependencies))
+
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
+    implementation("org.springframework.boot:spring-boot-starter-data-jdbc")
+    implementation("org.springframework.cloud:spring-cloud-starter-circuitbreaker-resilience4j")
+    implementation("org.springframework.cloud:spring-cloud-starter-gateway-server-webmvc")
+    implementation("com.github.ben-manes.caffeine:caffeine")
+    runtimeOnly("org.postgresql:postgresql")
+
+    testImplementation("org.springframework.boot:spring-boot-starter-data-jdbc-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    testImplementation("org.springframework.boot:spring-boot-restclient")
+    testImplementation("org.springframework.boot:spring-boot-resttestclient")
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+}
+----
+
+== Configuration and PostgreSQL Schema
+
+In link:{url-quickref}/src/main/resources/application.properties[`application.properties`], we enable Java 25 virtual threads, RFC 9457 Problem Details, the Spring Framework 7 retry filter, and the `/actuator/mappings` endpoint:
+
+[source,properties]
+----
+spring.application.name=core-cloud-gateway-webmvc
+spring.threads.virtual.enabled=true
+spring.mvc.problemdetails.enabled=true
+spring.cloud.gateway.server.webmvc.use-framework-retry-filter=true
+
+management.endpoints.web.exposure.include=health,mappings
+
+app.gateway.catalog-uri=http://localhost:8081
+app.gateway.orders-uri=http://localhost:8082
+app.gateway.inventory-uri=http://localhost:8083
+app.gateway.cache-ttl=60s
+app.gateway.cache-max-size=10MB
+----
+
+The PostgreSQL schema in link:{url-quickref}/src/main/resources/schema.sql[`schema.sql`] defines the table for recorded fallback incidents:
+
+[source,sql]
+----
+CREATE TABLE IF NOT EXISTS gateway_fallback_events (
+    id             BIGSERIAL PRIMARY KEY,
+    service        VARCHAR(64)              NOT NULL,
+    original_path  VARCHAR(255)             NOT NULL,
+    correlation_id VARCHAR(64)              NOT NULL,
+    reason         VARCHAR(255)             NOT NULL,
+    occurred_at    TIMESTAMP WITH TIME ZONE NOT NULL
+);
+----
+
+== Implementation
+
+=== Correlation ID Propagation Filter
+
+In link:{source-main}/routing/CorrelationIdFilter.java[`CorrelationIdFilter`], a `HandlerFilterFunction` preserves any non-blank `X-Correlation-Id` sent by the client—or generates a new UUID—forwards it to the upstream service, and wraps the returned `ServerResponse` in a non-mutating decorator so the response echoes the caller's correlation ID safely even for read-only or cached responses:
+
+[source,java]
+----
+@Component
+class CorrelationIdFilter implements HandlerFilterFunction<ServerResponse, ServerResponse> {
+
+    @Override
+    public ServerResponse filter(ServerRequest request, HandlerFunction<ServerResponse> next) throws Exception {
+        var incoming = request.headers().firstHeader(GatewayHeaders.CORRELATION_ID);
+        var correlationId = (incoming != null && !incoming.isBlank())
+                ? incoming
+                : UUID.randomUUID().toString();
+
+        var enriched = ServerRequest.from(request)
+                .headers(headers -> headers.set(GatewayHeaders.CORRELATION_ID, correlationId))
+                .build();
+
+        return new CorrelatedServerResponse(next.handle(enriched), correlationId);
+    }
+
+}
+----
+
+=== Functional Routes with `LocalResponseCache`, `Retry`, and `CircuitBreaker`
+
+In link:{source-main}/routing/GatewayRoutesConfiguration.java[`GatewayRoutesConfiguration`], three routes showcase caching, idempotent retries, and circuit breaking side by side:
+
+[source,java]
+----
+@Configuration(proxyBeanMethods = false)
+class GatewayRoutesConfiguration {
+
+    @Bean
+    RouterFunction<ServerResponse> catalogRoute(
+            GatewayProperties properties,
+            CorrelationIdFilter correlationIdFilter
+    ) {
+        return route("catalog-route")
+                .route(path("/api/catalog/**"), http())
+                .before(stripPrefix(2))
+                .before(uri(properties.catalogUri()))
+                .filter(correlationIdFilter)
+                .filter(localResponseCache(properties.cacheTtl(), properties.cacheMaxSize()))
+                .after(addResponseHeader(GatewayHeaders.GATEWAY_ROUTE, "catalog-route"))
+                .build();
+    }
+
+    @Bean
+    RouterFunction<ServerResponse> ordersRoute(
+            GatewayProperties properties,
+            CorrelationIdFilter correlationIdFilter
+    ) {
+        return route("orders-route")
+                .route(path("/api/orders/**"), http())
+                .before(stripPrefix(2))
+                .before(uri(properties.ordersUri()))
+                .filter(correlationIdFilter)
+                .filter(retry(config -> config
+                        .setRetries(2)
+                        .setSeries(Set.of(HttpStatus.Series.SERVER_ERROR))
+                        .setMethods(Set.of(HttpMethod.GET))
+                        .setBackoff(Duration.ofMillis(25), Duration.ofMillis(100), 2)))
+                .after(addResponseHeader(GatewayHeaders.GATEWAY_ROUTE, "orders-route"))
+                .build();
+    }
+
+    @Bean
+    RouterFunction<ServerResponse> inventoryRoute(
+            GatewayProperties properties,
+            CorrelationIdFilter correlationIdFilter
+    ) {
+        return route("inventory-route")
+                .route(path("/api/inventory/**"), http())
+                .before(stripPrefix(2))
+                .before(uri(properties.inventoryUri()))
+                .filter(correlationIdFilter)
+                .filter(circuitBreaker(config -> config
+                        .setId("inventoryCircuitBreaker")
+                        .setFallbackUri("forward:/internal/fallback/inventory")
+                        .setStatusCodes("502", "503", "504")))
+                .after(addResponseHeader(GatewayHeaders.GATEWAY_ROUTE, "inventory-route"))
+                .build();
+    }
+
+}
+----
+
+=== Resilience4j Circuit Breaker & RFC 9457 Fallback Endpoint
+
+In link:{source-main}/resilience/CircuitBreakerConfiguration.java[`CircuitBreakerConfiguration`], we configure a count-based sliding window of 4 calls with a 50% failure rate threshold for `inventoryCircuitBreaker`. When the upstream returns `502`/`503`/`504` or the breaker is `OPEN`, Gateway Server Web MVC forwards the request to link:{source-main}/resilience/FallbackResource.java[`FallbackResource`]:
+
+[source,java]
+----
+@RestController
+@RequestMapping("/internal/fallback")
+class FallbackResource {
+
+    private static final URI PROBLEM_TYPE = URI.create("https://rashidi.zin.my/problems/upstream-unavailable");
+
+    private final ApplicationEventPublisher eventPublisher;
+
+    FallbackResource(ApplicationEventPublisher eventPublisher) {
+        this.eventPublisher = eventPublisher;
+    }
+
+    @RequestMapping("/{service}")
+    ResponseEntity<ProblemDetail> handleFallback(@PathVariable String service, HttpServletRequest request) {
+        var headerCorrelationId = request.getHeader(GatewayHeaders.CORRELATION_ID);
+        var correlationId = (headerCorrelationId != null && !headerCorrelationId.isBlank())
+                ? headerCorrelationId
+                : "unknown";
+
+        var forwardedPath = (String) request.getAttribute(RequestDispatcher.FORWARD_REQUEST_URI);
+        var originalPath = (forwardedPath != null) ? forwardedPath : request.getRequestURI();
+
+        var cause = (Throwable) request.getAttribute(MvcUtils.CIRCUITBREAKER_EXECUTION_EXCEPTION_ATTR);
+        var reason = (cause != null) ? cause.getClass().getSimpleName() : "Upstream service unavailable";
+
+        eventPublisher.publishEvent(new GatewayFallbackEvent(
+                service,
+                originalPath,
+                correlationId,
+                reason,
+                Instant.now()
+        ));
+
+        var problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "The %s service is temporarily unavailable. Please retry later.".formatted(service)
+        );
+        problem.setType(PROBLEM_TYPE);
+        problem.setTitle("Upstream Service Unavailable");
+        problem.setProperty("service", service);
+        problem.setProperty("correlationId", correlationId);
+        problem.setProperty("reason", reason);
+
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(problem);
+    }
+
+}
+----
+
+=== Decoupled PostgreSQL Fallback Auditing
+
+In the `audit` module, link:{source-main}/audit/FallbackAuditListener.java[`FallbackAuditListener`] listens for `GatewayFallbackEvent` and persists each incident into PostgreSQL without coupling `resilience` to database storage. Persistence failures are caught and logged rather than rethrown so an audit database outage never prevents `FallbackResource` from returning its RFC 9457 `503 Service Unavailable` response. Operators can inspect incidents through link:{source-main}/audit/FallbackAuditResource.java[`FallbackAuditResource`] (`GET /api/gateway/fallbacks` or `GET /api/gateway/fallbacks?service=inventory`).
+
+== Integration Testing with Testcontainers
+
+In link:{source-test}/TestcontainersConfiguration.java[`TestcontainersConfiguration`], we start both a real PostgreSQL container (`@ServiceConnection`) and a WireMock container (`wiremock/wiremock:3.9.1`) acting as the upstream microservices, binding upstream URIs dynamically through `DynamicPropertyRegistrar`:
+
+[source,java]
+----
+@TestConfiguration(proxyBeanMethods = false)
+public class TestcontainersConfiguration {
+
+    @Bean
+    @ServiceConnection
+    PostgreSQLContainer postgresContainer() {
+        return new PostgreSQLContainer(DockerImageName.parse("postgres:latest"))
+                .withInitScripts("schema.sql");
+    }
+
+    @Bean
+    GenericContainer<?> wireMockContainer() {
+        return new GenericContainer<>(DockerImageName.parse("wiremock/wiremock:3.9.1"))
+                .withExposedPorts(8080)
+                .waitingFor(Wait.forHttp("/__admin/mappings").forStatusCode(200));
+    }
+
+    @Bean
+    DynamicPropertyRegistrar gatewayUpstreamProperties(GenericContainer<?> wireMockContainer) {
+        return registry -> {
+            var baseUrl = "http://" + wireMockContainer.getHost() + ":" + wireMockContainer.getMappedPort(8080);
+            registry.add("app.gateway.catalog-uri", () -> baseUrl);
+            registry.add("app.gateway.orders-uri", () -> baseUrl);
+            registry.add("app.gateway.inventory-uri", () -> baseUrl);
+        };
+    }
+
+}
+----
+
+In link:{source-test}/CloudGatewayWebMvcIntegrationTests.java[`CloudGatewayWebMvcIntegrationTests`], Gherkin `@DisplayName` scenarios and `RestTestClient` verify the full pipeline:
+
+* Stripping `/api/catalog` prefixes, attaching `X-Gateway-Route`, propagating caller-supplied `X-Correlation-Id` headers, generating UUIDs when missing or blank, and exposing all routes on `GET /actuator/mappings`.
+* Caching `Cache-Control: public, max-age=60` responses via `LocalResponseCache` (confirming WireMock receives only one upstream call), bypassing the cache on `Cache-Control: no-cache`, and refusing to cache `Cache-Control: private, no-store` responses.
+* Retrying transient `503 Service Unavailable` responses on idempotent `GET /api/orders/{id}` until the third attempt succeeds, while never retrying non-idempotent `POST` requests.
+* Opening `inventoryCircuitBreaker` after 4 consecutive `503` responses, short-circuiting the 5th request directly to RFC 9457 `ProblemDetail` (`CallNotPermittedException`) without contacting WireMock, and verifying persisted fallback records via `GET /api/gateway/fallbacks`.
+
+== Running the Tests
+
+Execute the module tests or strict convention and coverage verification from the repository root:
+
+[source,bash]
+----
+./gradlew :core:cloud-gateway-webmvc:test
+./gradlew :core:cloud-gateway-webmvc:check -PstrictConventions=true -PstrictCoverage=true
+----

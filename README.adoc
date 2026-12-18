@@ -26,7 +26,7 @@ Tutorials are organized as `<category>/<tutorial>` Gradle submodules (e.g., `dat
 | Spring Batch (JDBC bulk updates, partitioned steps, REST sources, step skipping)
 
 | link:core/[`core`]
-| Observability (OpenTelemetry), Hexagonal Architecture, Spring Cloud Config, Spring GraphQL, `JdbcClient`, jOOQ
+| Observability (OpenTelemetry), Hexagonal Architecture, Spring Cloud Config, Spring Cloud Gateway (Web MVC), Spring GraphQL, `JdbcClient`, jOOQ
 
 | link:data/[`data`]
 | Spring Data (JPA, JDBC, MongoDB, Redis, Envers, REST), locking, auditing, caching, domain events
