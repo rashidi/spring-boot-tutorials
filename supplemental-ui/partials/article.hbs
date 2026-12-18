@@ -23,28 +23,31 @@
     {{/each}}
   </div>
 
+  <div class="explorer-toolbar">
+    <div class="sort-controls" role="group" aria-label="Sort tutorials">
+      <span class="sort-label">Sort by</span>
+      <button class="sort-btn is-active" type="button" data-sort="updated" aria-pressed="true">Recently Updated</button>
+      <button class="sort-btn" type="button" data-sort="published" aria-pressed="false">Newly Published</button>
+      <button class="sort-btn" type="button" data-sort="module" aria-pressed="false">By Module</button>
+    </div>
+  </div>
+
   <div id="tutorial-grid" class="tutorial-grid">
-    {{#each page.navigation}}
-    {{#each ./items}}
-    {{#if ./items}}
-      {{#each ./items}}
-      <a class="tutorial-card" href="{{{relativize ./url}}}" data-category="{{{../content}}}">
-        <div class="card-top">
-          <span class="card-eyebrow">{{{../content}}}</span>
-          <h3 class="card-title">{{{./content}}}</h3>
+    {{#each (sorted-tutorials page.navigation)}}
+    <a class="tutorial-card" href="{{{relativize ./url}}}" data-category="{{{./category}}}" data-published="{{./published}}" data-updated="{{./updated}}" data-latest="{{./latest}}" data-nav-index="{{./navIndex}}">
+      <div class="card-top">
+        <span class="card-eyebrow">{{{./category}}}</span>
+        <h3 class="card-title">{{{./content}}}</h3>
+      </div>
+      <div class="card-bottom">
+        <div class="card-tags">
+          {{#each (module-tags ./url)}}
+          <span class="card-tag">{{this}}</span>
+          {{/each}}
         </div>
-        <div class="card-bottom">
-          <div class="card-tags">
-            {{#each (module-tags ./url)}}
-            <span class="card-tag">{{this}}</span>
-            {{/each}}
-          </div>
-          <span class="card-cta">Read article <span aria-hidden="true">→</span></span>
-        </div>
-      </a>
-      {{/each}}
-    {{/if}}
-    {{/each}}
+        <span class="card-cta">Read article <span aria-hidden="true">→</span></span>
+      </div>
+    </a>
     {{/each}}
   </div>
   <p id="tutorial-empty" class="tutorial-empty" hidden>No tutorials match your search filter.</p>
