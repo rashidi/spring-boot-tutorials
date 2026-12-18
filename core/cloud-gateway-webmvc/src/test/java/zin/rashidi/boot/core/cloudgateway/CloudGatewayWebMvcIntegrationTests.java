@@ -151,15 +151,19 @@ class CloudGatewayWebMvcIntegrationTests {
 
             restClient.get()
                     .uri("/api/catalog/featured")
+                    .header(GatewayHeaders.CORRELATION_ID, "cache-miss-1")
                     .exchange()
                     .expectStatus().isOk()
+                    .expectHeader().valueEquals(GatewayHeaders.CORRELATION_ID, "cache-miss-1")
                     .expectBody()
                     .jsonPath("$.sku").isEqualTo("BOOK-01");
 
             restClient.get()
                     .uri("/api/catalog/featured")
+                    .header(GatewayHeaders.CORRELATION_ID, "cache-hit-2")
                     .exchange()
                     .expectStatus().isOk()
+                    .expectHeader().valueEquals(GatewayHeaders.CORRELATION_ID, "cache-hit-2")
                     .expectHeader().value(HttpHeaders.CACHE_CONTROL, value -> assertThat(value).contains("max-age="))
                     .expectBody()
                     .jsonPath("$.sku").isEqualTo("BOOK-01");

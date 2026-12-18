@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS gateway_fallback_events (
 
 === Correlation ID Propagation Filter
 
-In link:{source-main}/routing/CorrelationIdFilter.java[`CorrelationIdFilter`], a `HandlerFilterFunction` preserves any non-blank `X-Correlation-Id` sent by the client—or generates a new UUID—forwards it to the upstream service, and echoes it back on the HTTP response:
+In link:{source-main}/routing/CorrelationIdFilter.java[`CorrelationIdFilter`], a `HandlerFilterFunction` preserves any non-blank `X-Correlation-Id` sent by the client—or generates a new UUID—forwards it to the upstream service, and wraps the returned `ServerResponse` in a non-mutating decorator so the response echoes the caller's correlation ID safely even for read-only or cached responses:
 
 [source,java]
 ----
@@ -127,9 +127,7 @@ class CorrelationIdFilter implements HandlerFilterFunction<ServerResponse, Serve
                 .headers(headers -> headers.set(GatewayHeaders.CORRELATION_ID, correlationId))
                 .build();
 
-        var response = next.handle(enriched);
-        response.headers().set(GatewayHeaders.CORRELATION_ID, correlationId);
-        return response;
+        return new CorrelatedServerResponse(next.handle(enriched), correlationId);
     }
 
 }
@@ -258,7 +256,7 @@ class FallbackResource {
 
 === Decoupled PostgreSQL Fallback Auditing
 
-In the `audit` module, link:{source-main}/audit/FallbackAuditListener.java[`FallbackAuditListener`] listens for `GatewayFallbackEvent` and persists each incident into PostgreSQL without coupling `resilience` to database storage. Operators can inspect incidents through link:{source-main}/audit/FallbackAuditResource.java[`FallbackAuditResource`] (`GET /api/gateway/fallbacks` or `GET /api/gateway/fallbacks?service=inventory`).
+In the `audit` module, link:{source-main}/audit/FallbackAuditListener.java[`FallbackAuditListener`] listens for `GatewayFallbackEvent` and persists each incident into PostgreSQL without coupling `resilience` to database storage. Persistence failures are caught and logged rather than rethrown so an audit database outage never prevents `FallbackResource` from returning its RFC 9457 `503 Service Unavailable` response. Operators can inspect incidents through link:{source-main}/audit/FallbackAuditResource.java[`FallbackAuditResource`] (`GET /api/gateway/fallbacks` or `GET /api/gateway/fallbacks?service=inventory`).
 
 == Integration Testing with Testcontainers
 
