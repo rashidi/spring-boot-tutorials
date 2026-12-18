@@ -12,10 +12,42 @@
 (function () {
   var searchInput = document.getElementById('sbt-search-input');
   var searchResults = document.getElementById('sbt-search-results');
+  var grid = document.getElementById('tutorial-grid');
   var pills = Array.prototype.slice.call(document.querySelectorAll('.module-pill'));
+  var sortButtons = Array.prototype.slice.call(document.querySelectorAll('.sort-btn'));
   var cards = Array.prototype.slice.call(document.querySelectorAll('.tutorial-card'));
   var emptyState = document.getElementById('tutorial-empty');
   var activeCategory = 'all';
+  var activeSort = 'updated';
+
+  function sortHomeCards() {
+    if (!grid || !cards.length) return;
+    cards.sort(function (a, b) {
+      if (activeSort === 'published') {
+        var pubA = a.getAttribute('data-published') || '';
+        var pubB = b.getAttribute('data-published') || '';
+        if (pubA !== pubB) return pubB.localeCompare(pubA);
+        var updA = a.getAttribute('data-updated') || '';
+        var updB = b.getAttribute('data-updated') || '';
+        if (updA !== updB) return updB.localeCompare(updA);
+      } else if (activeSort === 'updated') {
+        var latA = a.getAttribute('data-latest') || '';
+        var latB = b.getAttribute('data-latest') || '';
+        if (latA !== latB) return latB.localeCompare(latA);
+        var pA = a.getAttribute('data-published') || '';
+        var pB = b.getAttribute('data-published') || '';
+        if (pA !== pB) return pB.localeCompare(pA);
+      }
+      var idxA = parseInt(a.getAttribute('data-nav-index') || '0', 10);
+      var idxB = parseInt(b.getAttribute('data-nav-index') || '0', 10);
+      return idxA - idxB;
+    });
+    var fragment = document.createDocumentFragment();
+    cards.forEach(function (card) {
+      fragment.appendChild(card);
+    });
+    grid.appendChild(fragment);
+  }
 
   function filterHomeCards() {
     if (!cards.length) return;
@@ -42,6 +74,20 @@
         p.setAttribute('aria-selected', isCurrent ? 'true' : 'false');
       });
       filterHomeCards();
+    });
+  });
+
+  sortButtons.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var nextSort = btn.getAttribute('data-sort') || 'updated';
+      if (nextSort === activeSort) return;
+      activeSort = nextSort;
+      sortButtons.forEach(function (b) {
+        var isCurrent = b === btn;
+        b.classList.toggle('is-active', isCurrent);
+        b.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
+      });
+      sortHomeCards();
     });
   });
 

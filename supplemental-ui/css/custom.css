@@ -761,7 +761,7 @@ code, kbd, pre {
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.5rem;
-  margin-bottom: 2rem;
+  margin-bottom: 1.25rem;
 }
 
 .module-pill {
@@ -799,6 +799,58 @@ code, kbd, pre {
 
 .module-pill.is-active .pill-count {
   color: rgba(255, 255, 255, 0.9);
+}
+
+/* Sort Controls */
+.explorer-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 1.25rem;
+}
+
+.sort-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+}
+
+.sort-label {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--sbt-muted);
+  margin-right: 0.25rem;
+}
+
+.sort-btn {
+  padding: 0.32rem 0.72rem;
+  border: 1px solid var(--sbt-border);
+  border-radius: 8px;
+  background: var(--sbt-surface);
+  color: var(--sbt-text);
+  font-family: var(--sbt-font);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.sort-btn:hover {
+  border-color: var(--sbt-spring);
+  color: var(--sbt-heading);
+}
+
+.sort-btn.is-active {
+  background: var(--sbt-accent-soft);
+  border-color: var(--sbt-spring);
+  color: var(--sbt-accent-strong);
+}
+
+@media screen and (max-width: 639.5px) {
+  .explorer-toolbar {
+    justify-content: center;
+  }
 }
 
 /* Tutorial Cards Grid */
@@ -1161,6 +1213,27 @@ footer.footer {
   }
 
   [role="tablist"] button[aria-selected="true"] {
+    background-color: var(--sbt-accent-subtle) !important;
+    color: var(--sbt-accent) !important;
+    border-color: var(--sbt-accent) !important;
+  }
+
+  .sort-label {
+    color: var(--sbt-text-muted) !important;
+  }
+
+  .sort-btn {
+    background-color: var(--sbt-surface) !important;
+    color: var(--sbt-text-secondary) !important;
+    border-color: var(--sbt-border-strong) !important;
+  }
+
+  .sort-btn:hover {
+    background-color: var(--sbt-surface-elevated) !important;
+    color: var(--sbt-text) !important;
+  }
+
+  .sort-btn.is-active {
     background-color: var(--sbt-accent-subtle) !important;
     color: var(--sbt-accent) !important;
     border-color: var(--sbt-accent) !important;
