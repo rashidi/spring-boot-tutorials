@@ -15,6 +15,7 @@
 ** xref:batch-skip-step.adoc[Spring Batch: Skip Specific Data]
 ** xref:batch-rest-repository.adoc[Spring Batch: Working with REST Resources]
 * Spring Cloud
+** xref:cloud-gateway-webmvc.adoc[Spring Cloud Gateway Server Web MVC: Virtual Threads, Local Response Cache, and Circuit Breakers]
 ** xref:cloud-jdbc-env-repo.adoc[Spring Cloud: JdbcEnvironmentRepository]
 * Spring Data
 ** xref:data-envers-audit.adoc[Spring Data Envers: Audit with Entity Revisions]
