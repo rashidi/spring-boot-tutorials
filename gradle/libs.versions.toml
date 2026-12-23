@@ -11,7 +11,7 @@ spring-boot = "4.2.1"
 spring-cloud = "2026.0.0"
 spring-cloud-aws = "4.3.0-M1"
 spring-modulith = "2.2.0"
-stubborn-contract = "0.2.4"
+stubborn-contract = "0.2.5"
 
 [libraries]
 asm = { module = "org.ow2.asm:asm", version.ref = "asm" }
