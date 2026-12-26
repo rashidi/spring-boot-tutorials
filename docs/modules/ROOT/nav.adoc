@@ -44,6 +44,7 @@
 * Spring Messaging
 ** xref:messaging-rabbitmq-dlq.adoc[Spring AMQP: Dead Letter Queue with RabbitMQ]
 ** xref:messaging-kafka.adoc[Spring for Apache Kafka]
+** xref:messaging-kafka-retryable-topics.adoc[Spring for Apache Kafka: Non-Blocking Retries and Dead Letter Topics with `@RetryableTopic`]
 * Spring Modulith
 ** xref:modulith.adoc[Spring Modulith: Building Modular Monolithic Applications]
 ** xref:modulith-events.adoc[Spring Modulith: Event Publication Registry with PostgreSQL]
