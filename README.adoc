@@ -32,7 +32,7 @@ Tutorials are organized as `<category>/<tutorial>` Gradle submodules (e.g., `dat
 | Spring Data (JPA, JDBC, MongoDB, Redis, Envers, REST), locking, auditing, caching, domain events
 
 | link:messaging/[`messaging`]
-| Spring for Apache Kafka, Spring AMQP / RabbitMQ (DLQ)
+| Spring for Apache Kafka (publishing, non-blocking `@RetryableTopic` retries & DLT replay), Spring AMQP / RabbitMQ (DLQ)
 
 | link:modulith/[`modulith`]
 | Spring Modulith (modular monoliths, Event Publication Registry, Kafka event externalization)

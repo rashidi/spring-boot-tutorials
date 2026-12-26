@@ -1,0 +1,281 @@
+= Spring for Apache Kafka: Non-Blocking Retries and Dead Letter Topics with `@RetryableTopic`
+Rashidi Zin <rashidi@zin.my>
+1.0, December 26, 2026: Initial version
+:toc:
+:icons: font
+:source-highlighter: highlight.js
+:url-quickref: https://github.com/rashidi/spring-boot-tutorials/tree/master/messaging/kafka-retryable-topics
+:source-main: {url-quickref}/src/main/java/zin/rashidi/boot/messaging/kafkaretryabletopics
+:source-test: {url-quickref}/src/test/java/zin/rashidi/boot/messaging/kafkaretryabletopics
+
+Blocking retries inside a Kafka consumer pause partition consumption while waiting between backoff intervals, delaying healthy messages behind a single failing record and risking consumer group rebalances when `max.poll.interval.ms` is exceeded. https://docs.spring.io/spring-kafka/reference/retrytopic.html[Spring for Apache Kafka's `@RetryableTopic`] solves this by moving failed records onto dedicated non-blocking retry topics with exponential backoff and routing unrecoverable or exhausted records to a Dead Letter Topic (DLT).
+
+In this tutorial, we build a modular payment settlement pipeline in Spring Boot 4.2 and Spring Kafka 4 backed by PostgreSQL and Apache Kafka, differentiating transient downstream outages from permanent rejections, persisting dead-letter incidents for operator replay, and verifying the complete flow end-to-end with https://testcontainers.com/[Testcontainers] and `RestTestClient`.
+
+== Background
+
+A resilient Kafka consumer pipeline separates transient errors from permanent business rejections without blocking the main topic partition:
+
+[source]
+----
+POST /api/payments ──► payment-requests ──► PaymentSettlementListener (@KafkaListener)
+                             │                         │
+                             │ (5xx transient)         │ (4xx permanent, excluded from retry)
+                             ▼                         │
+                     payment-requests-retry-0          │
+                             │                         │
+                             ▼                         │
+                     payment-requests-retry-1          │
+                             │ (exhausted)             │
+                             ▼                         ▼
+                     payment-requests-dlt ──► @DltHandler ──► dead_letter_entries (PostgreSQL)
+                                                                       │
+                             ◄──────── POST /api/dead-letters/{id}/replay
+----
+
+. *Non-Blocking Retry Topics (`@RetryableTopic` & `@BackOff`)*: In Spring Kafka 4, `@RetryableTopic` uses `org.springframework.kafka.annotation.BackOff` to schedule exponential backoff across dedicated retry topics (`payment-requests-retry-0`, `payment-requests-retry-1`). Because the failed record is republished to the next retry topic immediately, the main consumer continues processing subsequent records on `payment-requests` without stalling.
+. *Immediate DLT Bypass for Permanent Failures (`exclude`)*: Retrying a `422 Unprocessable Entity` business rejection wastes broker resources and delays alerting. Excluding `PermanentPaymentException` skips all retry topics and routes the record straight to `payment-requests-dlt` after a single attempt.
+. *Dead Letter Topic Inspection & Replay (`@DltHandler`)*: The `@DltHandler` method receives the failed `PaymentMessage` along with Kafka exception headers (`KafkaHeaders.ORIGINAL_TOPIC`, `KafkaHeaders.EXCEPTION_CAUSE_FQCN`, `KafkaHeaders.EXCEPTION_MESSAGE`), marks the payment `DEAD_LETTERED`, and publishes a domain event so an independent module persists the incident and exposes an idempotent replay endpoint (`POST /api/dead-letters/{id}/replay`).
+
+== Modular Monolith Package Structure
+
+Rather than organizing classes into technical layers (`controller`, `service`, `repository`), the application is divided into three acyclic domain modules with `package-private` internals:
+
+* `zin.rashidi.boot.messaging.kafkaretryabletopics.payment`: Owns payment submission (`POST /api/payments`), lookup (`GET /api/payments/{id}`), PostgreSQL persistence, Kafka publication to `payment-requests`, and payment status transitions.
+** Public API: link:{source-main}/payment/PaymentTopics.java[`PaymentTopics`], link:{source-main}/payment/PaymentStatus.java[`PaymentStatus`], link:{source-main}/payment/PaymentRequest.java[`PaymentRequest`], link:{source-main}/payment/PaymentMessage.java[`PaymentMessage`], link:{source-main}/payment/PaymentRecord.java[`PaymentRecord`], link:{source-main}/payment/PaymentOperations.java[`PaymentOperations`].
+** Internal (`package-private`): link:{source-main}/payment/Payment.java[`Payment`], link:{source-main}/payment/PaymentRepository.java[`PaymentRepository`], link:{source-main}/payment/PaymentKafkaConfiguration.java[`PaymentKafkaConfiguration`], link:{source-main}/payment/PaymentService.java[`PaymentService`], link:{source-main}/payment/PaymentResource.java[`PaymentResource`], link:{source-main}/payment/PaymentNotFoundException.java[`PaymentNotFoundException`], link:{source-main}/payment/PaymentExceptionHandler.java[`PaymentExceptionHandler`].
+* `zin.rashidi.boot.messaging.kafkaretryabletopics.settlement`: Owns the Kafka `@RetryableTopic` consumer, downstream HTTP settlement gateway integration via `RestClient`, transient vs. permanent failure classification, and `@DltHandler` event publication.
+** Public API: link:{source-main}/settlement/DeadLetterCapturedEvent.java[`DeadLetterCapturedEvent`].
+** Internal (`package-private`): link:{source-main}/settlement/SettlementProperties.java[`SettlementProperties`], link:{source-main}/settlement/SettlementConfiguration.java[`SettlementConfiguration`], link:{source-main}/settlement/SettlementGatewayClient.java[`SettlementGatewayClient`], link:{source-main}/settlement/PermanentPaymentException.java[`PermanentPaymentException`], link:{source-main}/settlement/TransientSettlementException.java[`TransientSettlementException`], link:{source-main}/settlement/PaymentSettlementListener.java[`PaymentSettlementListener`].
+* `zin.rashidi.boot.messaging.kafkaretryabletopics.deadletter`: Subscribes to `DeadLetterCapturedEvent`, stores dead-letter incidents in PostgreSQL, and exposes operator inspection (`GET /api/dead-letters`) and replay (`POST /api/dead-letters/{id}/replay`) endpoints.
+** Public API: link:{source-main}/deadletter/DeadLetterStatus.java[`DeadLetterStatus`], link:{source-main}/deadletter/DeadLetterSummary.java[`DeadLetterSummary`], link:{source-main}/deadletter/DeadLetterOperations.java[`DeadLetterOperations`].
+** Internal (`package-private`): link:{source-main}/deadletter/DeadLetterEntry.java[`DeadLetterEntry`], link:{source-main}/deadletter/DeadLetterRepository.java[`DeadLetterRepository`], link:{source-main}/deadletter/DeadLetterListener.java[`DeadLetterListener`], link:{source-main}/deadletter/DeadLetterService.java[`DeadLetterService`], link:{source-main}/deadletter/DeadLetterResource.java[`DeadLetterResource`], link:{source-main}/deadletter/DeadLetterNotFoundException.java[`DeadLetterNotFoundException`], link:{source-main}/deadletter/DeadLetterAlreadyReplayedException.java[`DeadLetterAlreadyReplayedException`], link:{source-main}/deadletter/DeadLetterExceptionHandler.java[`DeadLetterExceptionHandler`].
+
+Cross-module dependencies remain strictly acyclic (`deadletter` -> `settlement` -> `payment`, plus `deadletter` -> `payment` via `PaymentOperations`) and communicate exclusively through public contracts and Spring application events.
+
+== Gradle Configuration
+
+The module applies `zin.rashidi.tutorial-conventions` in link:{url-quickref}/build.gradle.kts[`build.gradle.kts`]:
+
+[source,kotlin]
+----
+plugins {
+    id("zin.rashidi.tutorial-conventions")
+}
+
+version = "0.0.1-SNAPSHOT"
+
+dependencies {
+    implementation("org.springframework.boot:spring-boot-starter-data-jdbc")
+    implementation("org.springframework.boot:spring-boot-starter-kafka")
+    implementation("org.springframework.boot:spring-boot-starter-restclient")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    runtimeOnly("org.postgresql:postgresql")
+
+    testImplementation("org.springframework.boot:spring-boot-starter-data-jdbc-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-kafka-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    testImplementation("org.springframework.boot:spring-boot-resttestclient")
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.testcontainers:testcontainers-kafka")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+    testImplementation("org.awaitility:awaitility")
+}
+----
+
+== Configuration and PostgreSQL Schema
+
+In link:{url-quickref}/src/main/resources/application.properties[`application.properties`], we enable RFC 9457 Problem Details, configure Jackson 3 Kafka JSON serialization (`JacksonJsonSerializer` / `JacksonJsonDeserializer`) restricted to the trusted `payment` package, and externalize retry topic parameters:
+
+[source,properties]
+----
+spring.application.name=messaging-kafka-retryable-topics
+spring.mvc.problemdetails.enabled=true
+
+spring.kafka.consumer.group-id=payment-settlement-group
+spring.kafka.consumer.auto-offset-reset=earliest
+spring.kafka.consumer.key-deserializer=org.apache.kafka.common.serialization.StringDeserializer
+spring.kafka.consumer.value-deserializer=org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+spring.kafka.consumer.properties.spring.json.trusted.packages=zin.rashidi.boot.messaging.kafkaretryabletopics.payment
+
+spring.kafka.producer.key-serializer=org.apache.kafka.common.serialization.StringSerializer
+spring.kafka.producer.value-serializer=org.springframework.kafka.support.serializer.JacksonJsonSerializer
+
+app.settlement.gateway-uri=http://localhost:8090
+app.kafka.retry.attempts=3
+app.kafka.retry.delay-ms=200
+app.kafka.retry.multiplier=2.0
+app.kafka.retry.max-delay-ms=1000
+----
+
+Link:{url-quickref}/src/main/resources/schema.sql[`schema.sql`] defines the PostgreSQL tables for `payments` and `dead_letter_entries`:
+
+[source,sql]
+----
+CREATE TABLE IF NOT EXISTS payments (
+    id             BIGSERIAL PRIMARY KEY,
+    reference      VARCHAR(64)              NOT NULL UNIQUE,
+    amount         NUMERIC(12, 2)           NOT NULL,
+    currency       VARCHAR(10)              NOT NULL,
+    status         VARCHAR(30)              NOT NULL,
+    attempts       INTEGER                  NOT NULL DEFAULT 0,
+    failure_reason VARCHAR(500),
+    updated_at     TIMESTAMP WITH TIME ZONE NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dead_letter_entries (
+    id             BIGSERIAL PRIMARY KEY,
+    payment_id     BIGINT                   NOT NULL REFERENCES payments (id),
+    reference      VARCHAR(64)              NOT NULL,
+    amount         NUMERIC(12, 2)           NOT NULL,
+    currency       VARCHAR(10)              NOT NULL,
+    original_topic VARCHAR(120)             NOT NULL,
+    exception_type VARCHAR(255)             NOT NULL,
+    error_message  VARCHAR(500)             NOT NULL,
+    status         VARCHAR(30)              NOT NULL,
+    captured_at    TIMESTAMP WITH TIME ZONE NOT NULL,
+    replayed_at    TIMESTAMP WITH TIME ZONE
+);
+----
+
+== Implementation
+
+=== Classifying Transient vs. Permanent Settlement Failures
+
+In link:{source-main}/settlement/SettlementGatewayClient.java[`SettlementGatewayClient`], `RestClient` maps `4xx` responses to `PermanentPaymentException` (non-retryable) and `5xx` responses to `TransientSettlementException` (retryable):
+
+[source,java]
+----
+@Component
+class SettlementGatewayClient {
+
+    private final RestClient settlementRestClient;
+
+    SettlementGatewayClient(RestClient settlementRestClient) {
+        this.settlementRestClient = settlementRestClient;
+    }
+
+    void settle(PaymentMessage message) {
+        settlementRestClient.post()
+                .uri("/settlements")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(message)
+                .retrieve()
+                .onStatus(HttpStatusCode::is4xxClientError, (request, response) -> {
+                    var body = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                    throw new PermanentPaymentException(
+                            "Settlement rejected (%d): %s".formatted(response.getStatusCode().value(), body)
+                    );
+                })
+                .onStatus(HttpStatusCode::is5xxServerError, (request, response) -> {
+                    var body = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                    throw new TransientSettlementException(
+                            "Settlement gateway unavailable (%d): %s".formatted(response.getStatusCode().value(), body)
+                    );
+                })
+                .toBodilessEntity();
+    }
+
+}
+----
+
+=== Configuring `@RetryableTopic`, `@BackOff`, and `@DltHandler`
+
+In link:{source-main}/settlement/PaymentSettlementListener.java[`PaymentSettlementListener`], `@RetryableTopic` provisions indexed retry topics (`payment-requests-retry-0`, `payment-requests-retry-1`) and `payment-requests-dlt`. Setting `exclude = PermanentPaymentException.class` bypasses all retry topics on permanent client rejections:
+
+[source,java]
+----
+@RetryableTopic(
+        attempts = "${app.kafka.retry.attempts:3}",
+        backOff = @BackOff(
+                delayString = "${app.kafka.retry.delay-ms:200}",
+                multiplierString = "${app.kafka.retry.multiplier:2.0}",
+                maxDelayString = "${app.kafka.retry.max-delay-ms:1000}"
+        ),
+        autoCreateTopics = "true",
+        numPartitions = "1",
+        replicationFactor = "1",
+        topicSuffixingStrategy = TopicSuffixingStrategy.SUFFIX_WITH_INDEX_VALUE,
+        dltStrategy = DltStrategy.FAIL_ON_ERROR,
+        exclude = PermanentPaymentException.class
+)
+@KafkaListener(topics = PaymentTopics.PAYMENT_REQUESTS, groupId = "${spring.kafka.consumer.group-id}")
+void onPayment(
+        PaymentMessage message,
+        @Header(KafkaHeaders.RECEIVED_TOPIC) String receivedTopic
+) {
+    log.info("Processing payment {} from topic {}", message.reference(), receivedTopic);
+    paymentOperations.recordAttempt(message.paymentId());
+    settlementGatewayClient.settle(message);
+    paymentOperations.markSettled(message.paymentId());
+}
+
+@DltHandler
+void onDeadLetter(
+        PaymentMessage message,
+        @Header(KafkaHeaders.ORIGINAL_TOPIC) String originalTopic,
+        @Header(KafkaHeaders.EXCEPTION_CAUSE_FQCN) String exceptionCauseFqcn,
+        @Header(KafkaHeaders.EXCEPTION_MESSAGE) String exceptionMessage
+) {
+    log.warn("Payment {} routed to DLT from topic {} due to {}: {}",
+            message.reference(), originalTopic, exceptionCauseFqcn, exceptionMessage);
+    paymentOperations.markDeadLettered(message.paymentId(), exceptionMessage);
+    eventPublisher.publishEvent(new DeadLetterCapturedEvent(
+            message.paymentId(),
+            message.reference(),
+            message.amount(),
+            message.currency(),
+            originalTopic,
+            exceptionCauseFqcn,
+            exceptionMessage,
+            Instant.now()
+    ));
+}
+----
+
+=== Persisting Dead Letters and Supporting Operator Replay
+
+In the `deadletter` module, link:{source-main}/deadletter/DeadLetterListener.java[`DeadLetterListener`] listens to `DeadLetterCapturedEvent` and saves an `OPEN` record in PostgreSQL. Operators can inspect failed payments via `GET /api/dead-letters` and trigger an idempotent replay via `POST /api/dead-letters/{id}/replay` in link:{source-main}/deadletter/DeadLetterService.java[`DeadLetterService`]:
+
+[source,java]
+----
+@Override
+public DeadLetterSummary replay(Long id) {
+    var entry = repository.findById(id)
+            .orElseThrow(() -> new DeadLetterNotFoundException(id));
+
+    if (entry.status() == DeadLetterStatus.REPLAYED) {
+        throw new DeadLetterAlreadyReplayedException(id);
+    }
+
+    var replayed = repository.save(entry.asReplayed(Instant.now()));
+    paymentOperations.republishForReplay(entry.paymentId());
+    return replayed.toSummary();
+}
+----
+
+Attempting to replay an already-replayed entry returns `409 Conflict` formatted as RFC 9457 `ProblemDetail`.
+
+== Integration Testing with Testcontainers
+
+In link:{source-test}/TestcontainersConfiguration.java[`TestcontainersConfiguration`], we start real PostgreSQL (`postgres:latest`) and Apache Kafka (`apache/kafka-native:latest`) containers with `@ServiceConnection`, alongside an embedded link:{source-test}/StubSettlementGateway.java[`StubSettlementGateway`] dynamically registered via `DynamicPropertyRegistrar`.
+
+In link:{source-test}/KafkaRetryableTopicsIntegrationTests.java[`KafkaRetryableTopicsIntegrationTests`], Gherkin `@DisplayName` scenarios and `RestTestClient` verify:
+
+* Settling valid payments on the first attempt with zero dead-letter entries.
+* Retrying transient `503 Service Unavailable` failures across non-blocking retry topics until recovery on attempt 3, while healthy payments on the same partition settle immediately without blocking.
+* Bypassing retry topics entirely on `422 Unprocessable Entity` (`PermanentPaymentException`) and recording the failure directly in `payment-requests-dlt` and `dead_letter_entries` on attempt 1.
+* Exhausting all 3 transient retry attempts, inspecting the captured incident via `GET /api/dead-letters`, replaying it via `POST /api/dead-letters/{id}/replay` after gateway recovery so the payment reaches `SETTLED`, and rejecting duplicate replays with `409 Conflict` `ProblemDetail`.
+* Returning RFC 9457 `ProblemDetail` for invalid payment requests (`400`) and missing payment or dead-letter resources (`404`).
+
+== Running the Tests
+
+Execute the module tests or strict convention and coverage verification from the repository root:
+
+[source,bash]
+----
+./gradlew :messaging:kafka-retryable-topics:test
+./gradlew :messaging:kafka-retryable-topics:check -PstrictConventions=true -PstrictCoverage=true
+----
