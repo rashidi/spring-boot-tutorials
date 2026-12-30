@@ -1,0 +1,305 @@
+= Zero Trust Microservices: API Gateway to Internal Service Authentication & Authorization with JWT
+Rashidi Zin <rashidi@zin.my>
+1.0, December 30, 2026: Initial version
+:toc:
+:icons: font
+:source-highlighter: highlight.js
+:url-quickref: https://github.com/rashidi/spring-boot-tutorials/tree/master/security/zero-trust-jwt
+:source-main: {url-quickref}/src/main/java/zin/rashidi/boot/security/zerotrustjwt
+:source-test: {url-quickref}/src/test/java/zin/rashidi/boot/security/zerotrustjwt
+
+Traditional perimeter-based ("castle-and-moat") microservice architectures authenticate users once at the API gateway and then forward plain identity headers such as `X-User-Id` or `X-User-Roles` to internal services. Once an attacker gains lateral network access inside the cluster—or compromises a single peer workload—those headers can be trivially spoofed to escalate privileges or exfiltrate another tenant's data.
+
+A **Zero Trust** architecture eliminates implicit network trust ("never trust, always verify"): every hop cryptographically authenticates and authorizes every request using least-privilege, short-lived, audience-bound JWTs.
+
+In this tutorial, we build an end-to-end **Zero Trust API Gateway to Internal Services** architecture in Spring Boot 4.2, Spring Security 7, and Spring Cloud Gateway Server Web MVC running on Java 25 virtual threads, backed by PostgreSQL and verified with https://testcontainers.com/[Testcontainers] (PostgreSQL + WireMock acting as an external Identity Provider JWKS endpoint) and `RestTestClient`.
+
+== Zero Trust Architecture & Threat Model
+
+Instead of trusting the internal network or blindly relaying external access tokens, each boundary enforces independent cryptographic verification and least-privilege rules:
+
+[source,text]
+----
+External Client
+   │  Authorization: Bearer <External IdP JWT>
+   │  (iss=idp, aud=edge-gateway, scope="accounts:read accounts:write audit:read")
+   │  + spoofed X-User-Id / X-Tenant-Id headers
+   ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│ Edge API Gateway (/api/**) — @Order(1) SecurityFilterChain              │
+│ 1. Verifies RS256 signature via External IdP JWKS (WireMock)            │
+│ 2. Validates iss, exp, aud=edge-gateway, non-blank tenant, route scope  │
+│ 3. Strips untrusted identity headers (X-User-Id, X-Tenant-Id, ...)      │
+│ 4. RFC 8693 Token Exchange: mints 30s RS256 internal JWT                │
+│    - iss=gateway.internal, aud=ledger-service (or audit-service)        │
+│    - act={"sub":"edge-gateway"} (cryptographic delegation proof)        │
+│    - scope downscoped to target route's allowed scopes only             │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                │ Real HTTP hop (Authorization: Bearer <Internal JWT>)
+                                ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│ Internal Ledger Service (/internal/ledger/**) — @Order(2) FilterChain   │
+│ 1. Independently fetches Gateway JWKS (/.well-known/jwks.json)          │
+│ 2. Validates RS256, iss=gateway.internal, aud=ledger-service,           │
+│    act.sub=edge-gateway, non-blank tenant, exp                          │
+│ 3. Enforces @PreAuthorize scope (accounts:read / accounts:write)        │
+│    AND tenant isolation (@ledgerAccess.matchesTenant)                   │
+│ 4. Persists atomic transfers in PostgreSQL                              │
+└─────────────────────────────────────────────────────────────────────────┘
+----
+
+Key Zero Trust defenses verified in this tutorial:
+
+. *No Implicit Network Trust*: Direct calls to `/internal/ledger/**` or `/internal/audit/**` carrying only spoofed `X-User-Id`, `X-Tenant-Id`, or `X-User-Roles` headers are rejected with `401 Unauthorized`.
+. *Cryptographic Isolation & RFC 8693 Token Exchange*: External JWTs are signed by the External IdP (`aud=edge-gateway`) and verified against the External IdP's JWKS. Internal JWTs are freshly minted by the gateway with a separate RSA-2048 keypair (`aud=ledger-service` or `aud=audit-service`, 30-second TTL). Replaying a valid external JWT directly against an internal service fails immediately with `401 Unauthorized`.
+. *Strict Audience Containment (Anti-Lateral Movement)*: Each internal service configures its own audience-bound `JwtDecoder`. A valid internal token minted for `ledger-service` cannot be replayed against `audit-service` (`401 Unauthorized`).
+. *Workload Delegation Proof (`act` Claim)*: Internal services validate the RFC 8693 `act.sub` actor claim (`edge-gateway`), rejecting tokens delegated by unknown or rogue workloads even if cryptographically signed.
+. *Least-Privilege Scope Downscoping*: A user holding `accounts:read accounts:write audit:read` receives an internal JWT containing only `accounts:read accounts:write` when routed to `ledger-service` (never `audit:read`), and only `audit:read` when routed to `audit-service`.
+. *Fine-Grained Tenant Isolation & Continuous Auditing*: Internal services derive identity strictly from the verified `@AuthenticationPrincipal Jwt`, enforce `@PreAuthorize` scope and tenant ownership checks to prevent cross-tenant IDOR attacks, and persist token exchanges, authorized transfers, and `AuthorizationDeniedEvent` denials into PostgreSQL (`security_audit_events`).
+. *Default-Deny Posture*: A fallback `@Order(4)` `SecurityFilterChain` allows only `GET /.well-known/jwks.json` (public RSA key only) and denies all unmatched routes (`anyRequest().denyAll()`).
+
+== Modular Monolith Package Structure
+
+Rather than grouping classes by technical layers (`controller`, `service`, `repository`), the tutorial is organized into four acyclic domain modules with `package-private` internals:
+
+* `zin.rashidi.boot.security.zerotrustjwt.trust`: Owns Zero Trust claim constants, RSA-2048 internal signing keys, the public `/.well-known/jwks.json` endpoint, RFC 8693 token issuance (`NimbusJwtEncoder`), isolated JWKS-backed `JwtDecoder` creation, RFC 9457 `ProblemDetail` security response writers, dynamic target URI resolution, and the default-deny fallback `SecurityFilterChain`.
+** Public API: link:{source-main}/trust/ZeroTrustClaims.java[`ZeroTrustClaims`], link:{source-main}/trust/ZeroTrustSecurityProperties.java[`ZeroTrustSecurityProperties`], link:{source-main}/trust/DelegatedTokenRequest.java[`DelegatedTokenRequest`], link:{source-main}/trust/IssuedInternalToken.java[`IssuedInternalToken`], link:{source-main}/trust/InternalJwtIssuer.java[`InternalJwtIssuer`], link:{source-main}/trust/InternalJwtDecoderFactory.java[`InternalJwtDecoderFactory`], link:{source-main}/trust/SecurityProblemWriter.java[`SecurityProblemWriter`], link:{source-main}/trust/InternalTargetResolver.java[`InternalTargetResolver`].
+** Internal (`package-private`): link:{source-main}/trust/InternalSigningKeyConfiguration.java[`InternalSigningKeyConfiguration`], link:{source-main}/trust/JwksResource.java[`JwksResource`], link:{source-main}/trust/NimbusInternalJwtIssuer.java[`NimbusInternalJwtIssuer`], link:{source-main}/trust/ZeroTrustJwtValidators.java[`ZeroTrustJwtValidators`], link:{source-main}/trust/LocalAwareInternalTargetResolver.java[`LocalAwareInternalTargetResolver`], link:{source-main}/trust/NimbusInternalJwtDecoderFactory.java[`NimbusInternalJwtDecoderFactory`], link:{source-main}/trust/ProblemDetailSecurityWriter.java[`ProblemDetailSecurityWriter`], link:{source-main}/trust/ZeroTrustBaseSecurityConfiguration.java[`ZeroTrustBaseSecurityConfiguration`].
+* `zin.rashidi.boot.security.zerotrustjwt.gateway`: Owns the `@Order(1)` edge `SecurityFilterChain` (`/api/**`), untrusted header stripping, least-privilege scope downscoping, RFC 8693 token exchange filter, and Spring Cloud Gateway Server Web MVC routes forwarding over real HTTP to internal services.
+** Public API: link:{source-main}/gateway/TokenExchangedEvent.java[`TokenExchangedEvent`].
+** Internal (`package-private`): link:{source-main}/gateway/GatewayProperties.java[`GatewayProperties`], link:{source-main}/gateway/GatewaySecurityConfiguration.java[`GatewaySecurityConfiguration`], link:{source-main}/gateway/ZeroTrustTokenExchangeFilter.java[`ZeroTrustTokenExchangeFilter`], link:{source-main}/gateway/GatewayRoutesConfiguration.java[`GatewayRoutesConfiguration`].
+* `zin.rashidi.boot.security.zerotrustjwt.ledger`: Represents the internal Ledger microservice with its own `@Order(2)` `SecurityFilterChain` (`/internal/ledger/**`, `aud=ledger-service`), `@PreAuthorize` scope and tenant isolation policy, Spring Data JDBC persistence, and RFC 9457 error handling.
+** Public API: link:{source-main}/ledger/AccountSnapshot.java[`AccountSnapshot`], link:{source-main}/ledger/TransferRequest.java[`TransferRequest`], link:{source-main}/ledger/TransferResult.java[`TransferResult`], link:{source-main}/ledger/TransferRecordedEvent.java[`TransferRecordedEvent`], link:{source-main}/ledger/LedgerAccess.java[`LedgerAccess`].
+** Internal (`package-private`): link:{source-main}/ledger/LedgerSecurityConfiguration.java[`LedgerSecurityConfiguration`], link:{source-main}/ledger/LedgerAccount.java[`LedgerAccount`], link:{source-main}/ledger/LedgerAccountRepository.java[`LedgerAccountRepository`], link:{source-main}/ledger/LedgerAccessPolicy.java[`LedgerAccessPolicy`], link:{source-main}/ledger/LedgerService.java[`LedgerService`], link:{source-main}/ledger/LedgerResource.java[`LedgerResource`], link:{source-main}/ledger/AccountNotFoundException.java[`AccountNotFoundException`], link:{source-main}/ledger/InsufficientFundsException.java[`InsufficientFundsException`], link:{source-main}/ledger/SameAccountTransferException.java[`SameAccountTransferException`], link:{source-main}/ledger/LedgerExceptionHandler.java[`LedgerExceptionHandler`].
+* `zin.rashidi.boot.security.zerotrustjwt.audit`: Represents the internal Security Audit microservice with its own `@Order(3)` `SecurityFilterChain` (`/internal/audit/**`, `aud=audit-service`), subscribes to `TokenExchangedEvent`, `TransferRecordedEvent`, and Spring Security `AuthorizationDeniedEvent`, persists audit trails in PostgreSQL, and exposes `GET /internal/audit/events`.
+** Public API: link:{source-main}/audit/AuditEventRecord.java[`AuditEventRecord`].
+** Internal (`package-private`): link:{source-main}/audit/AuditSecurityConfiguration.java[`AuditSecurityConfiguration`], link:{source-main}/audit/AuditEvent.java[`AuditEvent`], link:{source-main}/audit/AuditEventRepository.java[`AuditEventRepository`], link:{source-main}/audit/SecurityAuditListener.java[`SecurityAuditListener`], link:{source-main}/audit/SecurityAuditService.java[`SecurityAuditService`], link:{source-main}/audit/SecurityAuditResource.java[`SecurityAuditResource`].
+
+Cross-module dependencies remain strictly acyclic (`audit` -> `gateway` / `ledger` -> `trust`) and communicate solely through public contracts, Spring application events, and real HTTP calls with zero shared `SecurityContext`.
+
+== Gradle Configuration
+
+The module applies `zin.rashidi.tutorial-conventions`, imports `spring-cloud-dependencies` from the root version catalog, and uses Spring Boot 4's `spring-boot-starter-security-oauth2-resource-server` (which provides `NimbusJwtEncoder` and `NimbusJwtDecoder` without requiring third-party JWT libraries) alongside `spring-cloud-starter-gateway-server-webmvc` in link:{url-quickref}/build.gradle.kts[`build.gradle.kts`]:
+
+[source,kotlin]
+----
+plugins {
+    id("zin.rashidi.tutorial-conventions")
+}
+
+version = "0.0.1-SNAPSHOT"
+
+dependencies {
+    implementation(platform(libs.spring.cloud.dependencies))
+
+    implementation("org.springframework.boot:spring-boot-starter-data-jdbc")
+    implementation("org.springframework.boot:spring-boot-starter-security")
+    implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.cloud:spring-cloud-starter-gateway-server-webmvc")
+    runtimeOnly("org.postgresql:postgresql")
+
+    testImplementation("org.springframework.boot:spring-boot-starter-data-jdbc-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-security-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    testImplementation("org.springframework.boot:spring-boot-restclient")
+    testImplementation("org.springframework.boot:spring-boot-resttestclient")
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+}
+----
+
+== Configuration and PostgreSQL Schema
+
+In link:{url-quickref}/src/main/resources/application.properties[`application.properties`], we enable Java 25 virtual threads, RFC 9457 Problem Details, separate external/internal issuers and JWKS URIs, a 30-second internal token lifetime, and configurable downstream microservice URIs. In a multi-service deployment, point `app.gateway.ledger-service-uri`, `app.gateway.audit-service-uri`, and `app.zero-trust.internal-jwk-set-uri` to the respective service hostnames; port `0` resolves automatically to the active local server port for single-node runs and `RANDOM_PORT` tests:
+
+[source,properties]
+----
+spring.application.name=security-zero-trust-jwt
+spring.threads.virtual.enabled=true
+spring.mvc.problemdetails.enabled=true
+
+app.zero-trust.external-issuer=https://idp.rashidi.zin.my
+app.zero-trust.external-jwk-set-uri=http://localhost:9000/.well-known/jwks.json
+app.zero-trust.internal-issuer=https://gateway.internal.rashidi.zin.my
+app.zero-trust.internal-jwk-set-uri=http://localhost:0/.well-known/jwks.json
+app.zero-trust.gateway-actor-id=edge-gateway
+app.zero-trust.internal-token-ttl=30s
+
+app.gateway.ledger-service-uri=http://localhost:0
+app.gateway.audit-service-uri=http://localhost:0
+----
+
+Link:{url-quickref}/src/main/resources/schema.sql[`schema.sql`] defines the PostgreSQL tables for `ledger_accounts` and `security_audit_events`:
+
+[source,sql]
+----
+CREATE TABLE IF NOT EXISTS ledger_accounts (
+    id             BIGSERIAL PRIMARY KEY,
+    account_number VARCHAR(32)    NOT NULL UNIQUE,
+    tenant_id      VARCHAR(50)    NOT NULL,
+    owner          VARCHAR(100)   NOT NULL,
+    balance        NUMERIC(14, 2) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS security_audit_events (
+    id             BIGSERIAL PRIMARY KEY,
+    event_type     VARCHAR(40)              NOT NULL,
+    subject        VARCHAR(100)             NOT NULL,
+    actor          VARCHAR(100)             NOT NULL,
+    tenant         VARCHAR(50)              NOT NULL,
+    target_service VARCHAR(64)              NOT NULL,
+    correlation_id VARCHAR(64)              NOT NULL,
+    detail         VARCHAR(255)             NOT NULL,
+    occurred_at    TIMESTAMP WITH TIME ZONE NOT NULL
+);
+----
+
+== Implementation
+
+=== Strict Claim Validation (`iss`, `aud`, `tenant`, and RFC 8693 `act`)
+
+In link:{source-main}/trust/ZeroTrustJwtValidators.java[`ZeroTrustJwtValidators`], external gateway tokens and internal delegated tokens enforce distinct validation pipelines. Internal services require the expected `iss`, their own specific `aud`, a non-blank `tenant`, and an RFC 8693 `act` map whose `sub` matches the authorized gateway workload:
+
+[source,java]
+----
+@Component
+class ZeroTrustJwtValidators {
+
+    OAuth2TokenValidator<Jwt> internalServiceValidator(
+            String expectedIssuer,
+            String expectedAudience,
+            String expectedActor
+    ) {
+        return new DelegatingOAuth2TokenValidator<>(
+                JwtValidators.createDefaultWithIssuer(expectedIssuer),
+                audienceValidator(expectedAudience),
+                tenantValidator(),
+                actorValidator(expectedActor)
+        );
+    }
+
+    private OAuth2TokenValidator<Jwt> actorValidator(String expectedActor) {
+        return new JwtClaimValidator<>(
+                ZeroTrustClaims.CLAIM_ACTOR,
+                actClaim -> actClaim instanceof Map<?, ?> actorMap
+                        && expectedActor.equals(actorMap.get(ZeroTrustClaims.CLAIM_ACTOR_SUBJECT))
+        );
+    }
+
+}
+----
+
+=== Gateway Token Exchange, Header Sanitization, and Scope Downscoping
+
+In link:{source-main}/gateway/ZeroTrustTokenExchangeFilter.java[`ZeroTrustTokenExchangeFilter`], after `@Order(1)` link:{source-main}/gateway/GatewaySecurityConfiguration.java[`GatewaySecurityConfiguration`] verifies the external IdP JWT and checks coarse-grained route scopes (while keeping Spring Security's default CSRF protection enabled—`OAuth2ResourceServerConfigurer` automatically exempts requests authenticated with `Authorization: Bearer` tokens), the filter intersects the caller's scopes with the target service's allowed scopes, mints a fresh 30-second RS256 internal JWT via link:{source-main}/trust/NimbusInternalJwtIssuer.java[`NimbusInternalJwtIssuer`], strips spoofable client headers (`X-User-Id`, `X-User-Roles`, `X-Tenant-Id`, `X-Actor-Id`, `X-Forwarded-User`), replaces the outbound `Authorization` header, and wraps the response in a non-mutating `CorrelatedServerResponse` decorator:
+
+[source,java]
+----
+HandlerFilterFunction<ServerResponse, ServerResponse> exchangeFor(
+        String targetAudience,
+        Set<String> allowedScopes
+) {
+    return (request, next) -> {
+        var externalJwt = (Jwt) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+        var subject = externalJwt.getSubject();
+        var tenant = externalJwt.getClaimAsString(ZeroTrustClaims.CLAIM_TENANT);
+        var downscoped = downscope(externalJwt.getClaimAsString(ZeroTrustClaims.CLAIM_SCOPE), allowedScopes);
+        var actorId = securityProperties.gatewayActorId();
+        var correlationId = resolveCorrelationId(request);
+
+        var issued = internalJwtIssuer.issue(new DelegatedTokenRequest(
+                subject,
+                tenant,
+                targetAudience,
+                downscoped,
+                actorId
+        ));
+
+        eventPublisher.publishEvent(new TokenExchangedEvent(
+                subject, actorId, tenant, targetAudience, downscoped, correlationId, Instant.now()
+        ));
+
+        var sanitizedRequest = ServerRequest.from(request)
+                .headers(headers -> {
+                    ZeroTrustClaims.UNTRUSTED_IDENTITY_HEADERS.forEach(headers::remove);
+                    headers.setBearerAuth(issued.tokenValue());
+                    headers.set(ZeroTrustClaims.HEADER_CORRELATION_ID, correlationId);
+                })
+                .build();
+
+        return new CorrelatedServerResponse(next.handle(sanitizedRequest), correlationId);
+    };
+}
+----
+
+Link:{source-main}/gateway/GatewayRoutesConfiguration.java[`GatewayRoutesConfiguration`] wires the filter into functional Spring Cloud Gateway Server Web MVC routes (`ledger-route` and `audit-route`), making real outbound HTTP calls to `/internal/ledger/**` and `/internal/audit/**`:
+
+[source,java]
+----
+@Bean
+RouterFunction<ServerResponse> ledgerRoute(
+        GatewayProperties properties,
+        InternalTargetResolver targetResolver,
+        ZeroTrustTokenExchangeFilter tokenExchangeFilter
+) {
+    return route("ledger-route")
+            .route(path("/api/ledger/**"), http())
+            .before(stripPrefix(2))
+            .before(prefixPath("/internal/ledger"))
+            .before(request -> uri(targetResolver.resolve(properties.ledgerServiceUri())).apply(request))
+            .filter(tokenExchangeFilter.exchangeFor(
+                    ZeroTrustClaims.AUDIENCE_LEDGER,
+                    Set.of(ZeroTrustClaims.SCOPE_ACCOUNTS_READ, ZeroTrustClaims.SCOPE_ACCOUNTS_WRITE)
+            ))
+            .after(addResponseHeader(ZeroTrustClaims.HEADER_GATEWAY_ROUTE, "ledger-route"))
+            .build();
+}
+----
+
+=== Independent Internal Service Verification & Tenant Isolation
+
+In link:{source-main}/ledger/LedgerSecurityConfiguration.java[`LedgerSecurityConfiguration`], the internal Ledger service configures its own `@Order(2)` `SecurityFilterChain` using an audience-scoped `JwtDecoder` (`aud=ledger-service`) that fetches the gateway's public key from `/.well-known/jwks.json` over HTTP. Link:{source-main}/ledger/LedgerService.java[`LedgerService`] then enforces scope and tenant ownership via `@PreAuthorize`:
+
+[source,java]
+----
+@PreAuthorize("hasAuthority('SCOPE_accounts:read') and @ledgerAccess.matchesTenant(#accountNumber, principal)")
+AccountSnapshot getAccount(String accountNumber, Jwt jwt) {
+    var account = repository.findByAccountNumber(accountNumber)
+            .orElseThrow(() -> new AccountNotFoundException(accountNumber));
+
+    return new AccountSnapshot(
+            account.accountNumber(),
+            account.tenantId(),
+            account.owner(),
+            account.balance(),
+            jwt.getSubject(),
+            extractActor(jwt),
+            extractScopes(jwt)
+    );
+}
+----
+
+Because `@EnableMethodSecurity` and `SpringAuthorizationEventPublisher` are active in link:{source-main}/trust/ZeroTrustBaseSecurityConfiguration.java[`ZeroTrustBaseSecurityConfiguration`], every scope violation or cross-tenant IDOR attempt emits an `AuthorizationDeniedEvent` that link:{source-main}/audit/SecurityAuditListener.java[`SecurityAuditListener`] persists in PostgreSQL alongside `TOKEN_EXCHANGED` and `TRANSFER_AUTHORIZED` records.
+
+== Integration Testing with Testcontainers and `RestTestClient`
+
+In link:{source-test}/TestcontainersConfiguration.java[`TestcontainersConfiguration`], we start both a real PostgreSQL container (`@ServiceConnection`) and a WireMock container serving the External Identity Provider's RSA public key at `GET /.well-known/jwks.json`.
+
+In link:{source-test}/ZeroTrustGatewayIntegrationTests.java[`ZeroTrustGatewayIntegrationTests`], Gherkin `@DisplayName` scenarios verify the entire Zero Trust lifecycle end-to-end:
+
+* *Edge Gateway Authentication*: Rejecting missing, forged (rogue RSA key), expired, wrong-issuer, wrong-audience, and missing-tenant JWTs with `401 Unauthorized` RFC 9457 `ProblemDetail`; rejecting valid external tokens lacking route scopes with `403 Forbidden`; denying unmapped routes by default; and publishing only public RSA key material at `/.well-known/jwks.json`.
+* *Gateway-to-Internal Token Exchange*: Stripping spoofed `X-User-Id` / `X-Tenant-Id` / `X-User-Roles` / `X-Actor-Id` headers, downscoping broad external scopes so `ledger-service` never receives `audit:read`, verifying `act.sub=edge-gateway`, propagating or generating `X-Correlation-Id`, and executing atomic intra-tenant PostgreSQL transfers with RFC 9457 domain errors (`400`, `404`, `409`).
+* *Direct Lateral-Movement Resistance*: Rejecting direct calls to `/internal/ledger/**` with spoofed headers and no JWT (`401`), rejecting external IdP JWTs replayed directly to internal services (`401`), rejecting `ledger-service` internal JWTs replayed against `/internal/audit/events` (`401` audience mismatch), rejecting internal JWTs with an untrusted `act.sub` claim (`401`), and rejecting valid `audit-service` tokens lacking `audit:read` (`403`).
+* *Fine-Grained Authorization & Continuous Auditing*: Rejecting read-only transfer attempts and cross-tenant reads/transfers with `403 Forbidden` while persisting `TOKEN_EXCHANGED`, `TRANSFER_AUTHORIZED`, and `AUTHORIZATION_DENIED` events queryable via `GET /api/audit/events`.
+
+== Running the Tests
+
+Execute the module tests or strict convention and 100% coverage verification from the repository root:
+
+[source,bash]
+----
+./gradlew :security:zero-trust-jwt:test
+./gradlew :security:zero-trust-jwt:check -PstrictConventions=true -PstrictCoverage=true --isolated-projects
+----
