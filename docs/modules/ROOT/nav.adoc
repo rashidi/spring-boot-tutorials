@@ -52,6 +52,7 @@
 * Spring Security
 ** xref:security-method-authorization.adoc[Spring Security: Fine-Grained Method Authorization with `@AuthorizeReturnObject`]
 ** xref:security-one-time-token.adoc[Spring Security: Passwordless One-Time Token Login with PostgreSQL]
+** xref:security-zero-trust-jwt.adoc[Zero Trust Microservices: API Gateway to Internal Service Authentication & Authorization with JWT]
 * Spring Test
 ** xref:test-rest-assured.adoc[Spring Test: Implement BDD with RestAssured]
 ** xref:test-execution-listeners.adoc[Spring Test: Managing Test Data with TestExecutionListener]
