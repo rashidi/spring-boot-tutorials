@@ -4,7 +4,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import zin.rashidi.boot.security.zerotrustjwt.trust.InternalJwtDecoderFactory;
@@ -24,7 +23,6 @@ class LedgerSecurityConfiguration {
         var ledgerJwtDecoder = decoderFactory.forInternalAudience(ZeroTrustClaims.AUDIENCE_LEDGER);
         return http
                 .securityMatcher("/internal/ledger/**")
-                .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2

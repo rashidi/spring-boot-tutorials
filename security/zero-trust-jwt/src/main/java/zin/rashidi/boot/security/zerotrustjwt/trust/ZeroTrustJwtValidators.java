@@ -36,16 +36,24 @@ class ZeroTrustJwtValidators {
     }
 
     private OAuth2TokenValidator<Jwt> audienceValidator(String expectedAudience) {
-        return new JwtClaimValidator<List<String>>(
+        return new JwtClaimValidator<>(
                 JwtClaimNames.AUD,
-                audiences -> audiences.contains(expectedAudience)
+                aud -> {
+                    if (aud instanceof List<?> list) {
+                        return list.contains(expectedAudience);
+                    }
+                    if (aud instanceof String singleAudience) {
+                        return expectedAudience.equals(singleAudience);
+                    }
+                    return false;
+                }
         );
     }
 
     private OAuth2TokenValidator<Jwt> tenantValidator() {
-        return new JwtClaimValidator<String>(
+        return new JwtClaimValidator<>(
                 ZeroTrustClaims.CLAIM_TENANT,
-                tenant -> !tenant.isBlank()
+                tenant -> tenant instanceof String value && !value.isBlank()
         );
     }
 

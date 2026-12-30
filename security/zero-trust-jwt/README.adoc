@@ -193,7 +193,7 @@ class ZeroTrustJwtValidators {
 
 === Gateway Token Exchange, Header Sanitization, and Scope Downscoping
 
-In link:{source-main}/gateway/ZeroTrustTokenExchangeFilter.java[`ZeroTrustTokenExchangeFilter`], after `@Order(1)` link:{source-main}/gateway/GatewaySecurityConfiguration.java[`GatewaySecurityConfiguration`] verifies the external IdP JWT and checks coarse-grained route scopes, the filter intersects the caller's scopes with the target service's allowed scopes, mints a fresh 30-second RS256 internal JWT via link:{source-main}/trust/NimbusInternalJwtIssuer.java[`NimbusInternalJwtIssuer`], strips spoofable client headers (`X-User-Id`, `X-User-Roles`, `X-Tenant-Id`, `X-Actor-Id`, `X-Forwarded-User`), and replaces the outbound `Authorization` header:
+In link:{source-main}/gateway/ZeroTrustTokenExchangeFilter.java[`ZeroTrustTokenExchangeFilter`], after `@Order(1)` link:{source-main}/gateway/GatewaySecurityConfiguration.java[`GatewaySecurityConfiguration`] verifies the external IdP JWT and checks coarse-grained route scopes (while keeping Spring Security's default CSRF protection enabled—`OAuth2ResourceServerConfigurer` automatically exempts requests authenticated with `Authorization: Bearer` tokens), the filter intersects the caller's scopes with the target service's allowed scopes, mints a fresh 30-second RS256 internal JWT via link:{source-main}/trust/NimbusInternalJwtIssuer.java[`NimbusInternalJwtIssuer`], strips spoofable client headers (`X-User-Id`, `X-User-Roles`, `X-Tenant-Id`, `X-Actor-Id`, `X-Forwarded-User`), replaces the outbound `Authorization` header, and wraps the response in a non-mutating `CorrelatedServerResponse` decorator:
 
 [source,java]
 ----
@@ -229,9 +229,7 @@ HandlerFilterFunction<ServerResponse, ServerResponse> exchangeFor(
                 })
                 .build();
 
-        var response = next.handle(sanitizedRequest);
-        response.headers().set(ZeroTrustClaims.HEADER_CORRELATION_ID, correlationId);
-        return response;
+        return new CorrelatedServerResponse(next.handle(sanitizedRequest), correlationId);
     };
 }
 ----
